@@ -1419,7 +1419,7 @@ func (r *Repository) failServerTargets(ctx context.Context, tx pgx.Tx, id string
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE media_request_targets
-		SET status = 'failed', last_error = $2, updated_at = now(), `+clearTargetDownload+`
+		SET status = 'failed', last_error = $2, updated_at = now(), `+clearTargetDownload+`, `+clearTargetWording+`
 		WHERE integration_id = $1 AND status IN ('queued', 'downloading')`,
 		id, "Its download server was deleted before it finished."); err != nil {
 		return fmt.Errorf("fail deleted server's targets: %w", err)

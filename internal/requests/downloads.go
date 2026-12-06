@@ -159,12 +159,18 @@ func (s *Service) HasDownloadsToRefresh(ctx context.Context) (bool, error) {
 // to, without getting its status back. A queued or downloading target with
 // progress keeps it, marked as asked about so the download refresh pass takes
 // the others first next time, until the progress is staleDownloadProgress
-// old; then the progress is cleared. Any other target is not written.
+// old; then the progress and the plugin's wording are cleared. Any other target is not written.
 func (s *Service) settleUnansweredDownload(ctx context.Context, t Target) error {
 	if t.Download == nil || (t.Status != StatusQueued && t.Status != StatusDownloading) {
 		return nil
 	}
 	if s.now().Sub(t.Download.UpdatedAt) > staleDownloadProgress {
+		// The plugin's wording ages out with the progress it sat beside.
+		if !t.Wording.Empty() {
+			if err := s.store.UpdateTargetWording(ctx, t.ID, StatusWording{}); err != nil {
+				return err
+			}
+		}
 		return s.store.UpdateTargetDownload(ctx, t.ID, nil)
 	}
 	return s.store.MarkTargetDownloadChecked(ctx, t.ID)

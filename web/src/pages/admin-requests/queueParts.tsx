@@ -96,6 +96,20 @@ export function RequestStateSummary({ request }: { request: MediaRequest }) {
   );
 }
 
+/**
+ * The words the target's router plugin sent for it, label and detail, as plain
+ * text. Nothing when it sent none.
+ */
+export function TargetWording({ target }: { target: Pick<RequestTarget, "wording"> }) {
+  if (!target.wording?.label) return null;
+  return (
+    <span className="text-muted-foreground flex flex-col text-xs break-words" dir="auto">
+      <span className="font-medium">{target.wording.label}</span>
+      {target.wording.detail ? <span>{target.wording.detail}</span> : null}
+    </span>
+  );
+}
+
 export function TargetStatusBadge({ target }: { target: Pick<RequestTarget, "status"> }) {
   // formatTargetStatus is a plain helper; follow the app language.
   useAppLanguage();

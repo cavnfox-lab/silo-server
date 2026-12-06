@@ -230,13 +230,22 @@ quality per request, chosen by the requester.
   setting was off. Those keep today's rules, so turning the setting on or off
   changes nothing in flight.
 - `allowedQualities` returns exactly the stored quality, so approval, retries,
-  the reconciler and `planSubmission` all resolve the same single target. The
-  stored choice outlives a later change of the requester's ceiling: it was
-  checked at create time and an admin approved it. A chosen quality is exempt
-  from the "no 4K server configured" and "no route gives 4K" drops that trim
-  an automatic 4K copy, so a quality the servers cannot make fails visibly
-  instead of finishing with no copy. A routing rule that skips the chosen tier
-  still sends nothing, as for any skipped tier.
+  the reconciler and `planSubmission` all resolve the same single target. A
+  stored 2160p is checked again at every submission against the requester's
+  current playback ceiling: if 4K is no longer allowed, or the lookup fails (a
+  failed lookup never grants 4K), that submission goes out as 1080p. The stored
+  choice is not rewritten. A chosen quality is exempt from the "no 4K server
+  configured" and "no route gives 4K" drops that trim an automatic 4K copy, so
+  a quality the servers cannot make fails visibly instead of finishing with no
+  copy. A routing rule that skips the chosen tier does the same: the request
+  fails with "a routing rule skips 4K for this title" (or 1080p), rather than
+  sitting approved with no target.
+- A title has one active request. A second person who asks for it while one is
+  active follows it and gets the quality already being fetched, whatever they
+  would have chosen.
+- Requests made while quality choice was on keep their stored quality after the
+  setting is turned off.
+- With quality choice on, watchlist adds request 1080p only.
 - With the setting on, `createRequest` stores 1080p when the client sends no
   quality (older clients, watchlist adds, requesters without 4K). A 2160p choice
   for a requester whose ceiling does not allow 4K, or one made while the ceiling
@@ -675,6 +684,42 @@ polling otherwise. The TMDB client keeps a title's detail for two minutes, so
 title pages polling a download share one TMDB fetch per server however many are
 open.
 
+### Plugin wording
+
+A router plugin can also send its own words with a target's status, in
+`FulfillmentTarget.wording` and `TargetStatus.wording` (plugin SDK v0.20.0 and
+later): a `label` of at most 24 characters and a `detail` of at most 140. The
+text is untrusted. The host checks it with the SDK's own
+`manifest.ValidateRequestStatusWording` (length in characters, one line, no
+control characters, no surrounding space) and drops wording that fails, whole
+and without cutting it, as the SDK directs; wording with a detail but no label
+is dropped too, since nothing would head it. Wording is plain text everywhere:
+clients never render it as HTML or markdown and never translate it.
+
+It lives on the target row (`wording_label` and `wording_detail` on
+`media_request_targets`, empty for none, with the same limits as check
+constraints). It follows the plugin: each status pass rewrites it when it
+changes and clears it when the plugin stops sending it, and it is written only
+while the target is queued or downloading. A target that completes or fails
+loses it, so a finished request reads in Silo's own words. A target whose
+status the plugin could not be asked about keeps what it had, until its download progress goes stale (the same age that clears the progress), when the wording clears too. So wording clears when the plugin stops reporting. The host also drops wording whole when the label or detail holds a Unicode format character (category Cf: bidi overrides and isolates, zero-width characters). It is not part of
+the status history, and a write touches neither `updated_at` nor the request.
+
+The v2 API gives every viewer, requester included, `wording` (`label`, and
+`detail` when present) on each target. The request's own `wording` is derived
+on the server: the first queued or downloading target that has wording,
+downloading before queued, then in quality order. It is absent for a request
+that is declined, cancelled, failed or completed, so those states keep Silo's
+words. The title detail's request state does not carry it.
+
+A client shows the request's `wording` in place of the generic Processing
+label, and the detail as secondary text, with one exception: live download
+progress wins while bytes move. When the request's `download` is in the
+`downloading` phase (or one the client does not know), show the percentage and
+time left instead. In the other phases (`queued`, `paused`, `stalled`,
+`importing`, `import_blocked`) the wording stands. Without wording, everything
+reads as before. The web client does this in `requestDisplayWording`.
+
 ## Re-requesting a failed title
 
 Creating a request deletes the requester's own failed requests for the same
@@ -697,8 +742,8 @@ download servers and routing rules and carry the servers' raw statuses and
 errors, none of which a requester can act on. The request's `last_error` is
 written for the admin who fixes the submission: it can name a server or a
 routing rule, or pass on a plugin's own error text. A requester still sees the
-request's state and `outcome_reason`, and each target's quality, status and
-`download`. An admin sees every field, on those operations and on the
+request's state and `outcome_reason`, and each target's quality, status,
+`download` and plugin `wording` (see [Plugin wording](#plugin-wording)). An admin sees every field, on those operations and on the
 `/api/v2/admin/requests` operations, except that an API key with scopes (the
 `admin:monitor:read` monitoring scope) reads the admin request list without
 any `last_error`, target `instance_name` or target `route_name`, and the

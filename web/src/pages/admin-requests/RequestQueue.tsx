@@ -37,6 +37,7 @@ import {
   RequestStateSummary,
   RowsSkeleton,
   TargetStatusBadge,
+  TargetWording,
 } from "./queueParts";
 import {
   defaultRequestQueueView,
@@ -744,6 +745,7 @@ function TargetList({ request }: { request: MediaRequest }) {
             {SPACE}
             <span>{targetServerName(target)}</span> <TargetStatusBadge target={target} />
           </div>
+          <TargetWording target={target} />
           {target.route_name ? (
             <p className="text-muted-foreground truncate">
               {t("web.admin.requests.queue.byRoute", { route: target.route_name })}

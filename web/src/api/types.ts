@@ -2186,8 +2186,22 @@ export interface RequestTarget {
   status: MediaRequestStatus | "failed";
   last_error?: string;
   download?: RequestDownload;
+  /** The router plugin's own words for this target while it is queued or downloading. */
+  wording?: RequestWording;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * A request router plugin's own words for a queued or downloading request. It
+ * is untrusted plain text: render it as text, never as HTML or markdown, and
+ * do not translate it.
+ */
+export interface RequestWording {
+  /** At most 24 characters, one line. */
+  label: string;
+  /** At most 140 characters, one line; secondary text. */
+  detail?: string;
 }
 
 /** integration_kind, external_id, external_status and last_error reach admins only. */
@@ -2218,6 +2232,12 @@ export interface MediaRequest {
   season_progress?: RequestSeasonProgress[];
   targets?: RequestTarget[];
   /** Over every server of the request: the phase that needs the most attention, the latest estimate. */
+  /**
+   * The plugin's words to show in place of the generic Processing label;
+   * absent without any, and for a finished, declined or failed request. Use
+   * requestDisplayWording, which also lets live download progress win.
+   */
+  wording?: RequestWording;
   download?: RequestDownload;
   integration_kind?: string;
   external_id?: string;

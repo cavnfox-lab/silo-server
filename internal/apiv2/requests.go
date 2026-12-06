@@ -48,6 +48,22 @@ type RequestDownload struct {
 	UpdatedAt             Instant  `json:"updated_at" doc:"When the server last heard from the download server. A client may hide figures older than about ten minutes" example:"2026-01-02T03:04:05.000Z"`
 }
 
+// RequestWording is a request router plugin's own words for a request that is
+// queued or downloading. It is plain text written by the plugin, not by Silo:
+// show it as text, never as HTML or markdown, and do not translate it.
+type RequestWording struct {
+	Label  string `json:"label" maxLength:"24" doc:"A short label, at most 24 characters, one line" example:"Searching"`
+	Detail string `json:"detail,omitempty" maxLength:"140" doc:"A longer explanation, at most 140 characters, one line; show it as secondary text" example:"Looking for a release"`
+}
+
+// requestWordingOf maps wording; nil when there is none to show.
+func requestWordingOf(w mediarequests.StatusWording) *RequestWording {
+	if w.Empty() {
+		return nil
+	}
+	return &RequestWording{Label: w.Label, Detail: w.Detail}
+}
+
 // RequestMediaResult is one discovery or search card.
 type RequestMediaResult struct {
 	MediaType        string            `json:"media_type" doc:"movie or series" example:"movie"`
@@ -207,6 +223,8 @@ type RequestTarget struct {
 	UpdatedAt       Instant `json:"updated_at" example:"2026-01-02T03:04:05.000Z"`
 	// Download is set while the target's router plugin reports progress.
 	Download *RequestDownload `json:"download,omitempty" doc:"How far this target's downloads are, while its download server reports them"`
+	// Wording is set while the target is queued or downloading and its router plugin sends its own words.
+	Wording *RequestWording `json:"wording,omitempty" doc:"The plugin's own words for this target, while it is queued or downloading and the plugin sends them. Visible to the requester"`
 }
 
 // MediaRequest is one media request.
@@ -244,6 +262,7 @@ type MediaRequest struct {
 	UpdatedAt            Instant                 `json:"updated_at" example:"2026-01-02T03:04:05.000Z"`
 	ApprovedAt           *Instant                `json:"approved_at,omitempty"`
 	CompletedAt          *Instant                `json:"completed_at,omitempty"`
+	Wording              *RequestWording         `json:"wording,omitempty" doc:"The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it"`
 	Download             *RequestDownload        `json:"download,omitempty" doc:"How far the request's downloads are over all its servers (1080p and 4K together), while any reports them: bytes summed, the phase that needs the most attention, the latest estimate, and the oldest report's time"`
 }
 
@@ -835,7 +854,7 @@ func requestSourceOf(s mediarequests.Source) mediarequests.Source {
 // (which server and routing rule took each target, the server's own ids and
 // raw statuses, and the submission and target errors, which can name servers
 // and routing rules) go to an admin only. A requester keeps each target's
-// quality, status and download progress.
+// quality, status, download progress and the plugin's wording.
 func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) MediaRequest {
 	out := MediaRequest{
 		ID:               ID(r.ID),
@@ -866,6 +885,9 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		CompletedAt:      instantPtr(r.CompletedAt),
 		Download:         requestDownloadOf(r.Download()),
 	}
+	if r.Outcome == mediarequests.OutcomeActive {
+		out.Wording = requestWordingOf(r.Wording())
+	}
 	if viewer.IsAdmin {
 		out.IntegrationKind, out.ExternalID, out.ExternalStatus, out.LastError = r.IntegrationKind, r.ExternalID, r.ExternalStatus, r.LastError
 	}
@@ -877,7 +899,7 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		target := RequestTarget{
 			ID: IDFromInt(t.ID), RequestID: ID(t.RequestID), Quality: string(t.Quality), IsAnime: t.IsAnime,
 			Status: string(t.Status), CreatedAt: NewInstant(t.CreatedAt), UpdatedAt: NewInstant(t.UpdatedAt),
-			Download: requestDownloadOf(t.Download),
+			Download: requestDownloadOf(t.Download), Wording: requestWordingOf(t.Wording),
 		}
 		if viewer.IsAdmin {
 			target.IntegrationID, target.IntegrationKind, target.InstanceName = t.IntegrationID, t.IntegrationKind, t.InstanceName

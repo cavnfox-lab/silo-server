@@ -343,15 +343,25 @@ func (r Request) choseQuality(settings Settings) bool {
 }
 
 // allowedQualities returns the qualities the request should be fulfilled in.
-// A request with a stored choice gets exactly that quality, whatever the
-// requester's ceiling is now: the choice was checked when it was made and an
-// admin approved it. Any other request gets 1080p, plus 2160p when force-dual
+// A request with a stored choice gets exactly that quality, except that a
+// stored 2160p is checked against the requester's ceiling again on every
+// submission and falls back to 1080p (the stored choice is left as it is)
+// when 4K is no longer allowed or the lookup failed. Any other request gets 1080p, plus 2160p when force-dual
 // is on or the requester's entitlement ceiling allows 4K.
 // resolved is false when the requester's entitlement could not be looked up,
 // so the answer is the HD-only fail-safe rather than the real policy.
 func (s *Service) allowedQualities(ctx context.Context, req Request, settings Settings) (qualities []Quality, resolved bool) {
 	if req.choseQuality(settings) {
-		return []Quality{req.Quality}, true
+		if req.Quality != Quality2160p {
+			return []Quality{req.Quality}, true
+		}
+		// A stored 4K choice is checked again now: the requester's ceiling may
+		// have dropped since it was made. A failed lookup never grants 4K.
+		ceiling, resolved := s.requesterCeiling(ctx, req.RequestedByUserID, req.RequestedByProfileID)
+		if resolved && access.QualityAllowed(access.PlaybackQuality4K, ceiling) {
+			return []Quality{Quality2160p}, true
+		}
+		return []Quality{Quality1080p}, resolved
 	}
 	out := []Quality{Quality1080p}
 	ceiling, resolved := s.requesterCeiling(ctx, req.RequestedByUserID, req.RequestedByProfileID)
@@ -2474,6 +2484,19 @@ func (s *Service) submitRouted(ctx context.Context, req Request, actor Viewer, f
 	}
 	allowed, resolved := s.allowedQualities(ctx, req, fc.settings)
 	decisions := decideRoutes(routes, req, allowed)
+	if req.choseQuality(fc.settings) {
+		// A chosen quality is never dropped: a rule that skips it fails the
+		// request visibly instead of leaving it approved with no target.
+		for _, q := range allowed {
+			if decision, routed := decisions[q]; routed && decision.Skip {
+				label := "1080p"
+				if q == Quality2160p {
+					label = "4K"
+				}
+				return s.markSubmissionFailed(ctx, req, actor, errors.New("a routing rule skips "+label+" for this title"))
+			}
+		}
+	}
 	allowed = slices.DeleteFunc(allowed, func(q Quality) bool {
 		decision, routed := decisions[q]
 		switch {
@@ -2828,6 +2851,7 @@ func (s *Service) recordTargets(ctx context.Context, req Request, actor Viewer, 
 			IntegrationID: rt.ConnectionID, IntegrationKind: connKind[rt.ConnectionID],
 			Quality: rt.Quality, IsAnime: req.IsAnime, Status: status,
 			ExternalID: rt.ExternalID, ExternalStatus: rt.ExternalStatus, LastError: message,
+			Wording: liveWording(status, rt.Wording),
 			RouteID: decision.RouteID, RouteName: decision.RouteName,
 		})
 	}
@@ -3174,6 +3198,13 @@ func (s *Service) applyTargetStatuses(ctx context.Context, check *completionChec
 				return reconcileUnchanged, err
 			}
 		}
+		if (status == StatusQueued || status == StatusDownloading) && st.Wording != target.Wording {
+			// Wording follows what the plugin says now: it changes when it
+			// does, and clears when the plugin stops sending it.
+			if err := s.store.UpdateTargetWording(ctx, target.ID, st.Wording); err != nil {
+				return reconcileUnchanged, err
+			}
+		}
 		if (status == StatusQueued || status == StatusDownloading) && (st.Progress != nil || target.Download != nil) {
 			if err := s.store.UpdateTargetDownload(ctx, target.ID, st.Progress); err != nil {
 				return reconcileUnchanged, err
@@ -3189,6 +3220,15 @@ func (s *Service) applyTargetStatuses(ctx context.Context, check *completionChec
 		}
 	}
 	return change, check.err
+}
+
+// liveWording is the wording to record for a target in the given status: the
+// plugin's while the target is queued or downloading, none once it is finished.
+func liveWording(status Status, w StatusWording) StatusWording {
+	if status == StatusQueued || status == StatusDownloading {
+		return w
+	}
+	return StatusWording{}
 }
 
 // mergeReconcileChange folds a target's new status into a pass's change: a

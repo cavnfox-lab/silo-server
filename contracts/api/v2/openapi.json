@@ -49146,6 +49146,10 @@
             "patternDescription": "a non-zero RFC 3339 instant",
             "type": "string"
           },
+          "wording": {
+            "$ref": "#/components/schemas/RequestWording",
+            "description": "The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it"
+          },
           "year": {
             "examples": [
               1995
@@ -59511,6 +59515,10 @@
             "pattern": "^(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[2-9])-",
             "patternDescription": "a non-zero RFC 3339 instant",
             "type": "string"
+          },
+          "wording": {
+            "$ref": "#/components/schemas/RequestWording",
+            "description": "The plugin's own words for this target, while it is queued or downloading and the plugin sends them. Visible to the requester"
           }
         },
         "required": [
@@ -59521,6 +59529,31 @@
           "status",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "RequestWording": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "description": "A longer explanation, at most 140 characters, one line; show it as secondary text",
+            "examples": [
+              "Looking for a release"
+            ],
+            "maxLength": 140,
+            "type": "string"
+          },
+          "label": {
+            "description": "A short label, at most 24 characters, one line",
+            "examples": [
+              "Searching"
+            ],
+            "maxLength": 24,
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
         ],
         "type": "object"
       },

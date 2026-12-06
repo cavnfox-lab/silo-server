@@ -80074,6 +80074,18 @@
       "value": "\u202E and individual accounts can override this default.\u202C"
     }
   ],
+  "web.admin.settings.requests.general.qualityChoice": [
+    {
+      "type": 0,
+      "value": "\u200F\u202ELet requesters choose 1080p or 4K\u202C"
+    }
+  ],
+  "web.admin.settings.requests.general.qualityChoiceDescription": [
+    {
+      "type": 0,
+      "value": "\u200F\u202ERequesters whose playback limit allows 4K choose Standard (1080p) or 4K for each request, and only that version is requested. Everyone else gets Standard. Has no effect while “Also request a 4K version of every title” is on.\u202C"
+    }
+  ],
   "web.admin.settings.requests.general.requestLimit": [
     {
       "type": 0,
@@ -147407,6 +147419,56 @@
     {
       "type": 0,
       "value": "\u202E - Requests\u202C"
+    }
+  ],
+  "web.requests.quality.dialogDescription": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EPick the version of \"\u202C"
+    },
+    {
+      "type": 1,
+      "value": "title"
+    },
+    {
+      "type": 0,
+      "value": "\u202E\" to request. Only one is requested.\u202C"
+    }
+  ],
+  "web.requests.quality.dialogTitle": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EChoose a quality\u202C"
+    }
+  ],
+  "web.requests.quality.label": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EQuality\u202C"
+    }
+  ],
+  "web.requests.quality.standard": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EStandard (1080p)\u202C"
+    }
+  ],
+  "web.requests.quality.standardHint": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EPlays on every device and uses less storage.\u202C"
+    }
+  ],
+  "web.requests.quality.uhd": [
+    {
+      "type": 0,
+      "value": "\u200F\u202E4K\u202C"
+    }
+  ],
+  "web.requests.quality.uhdHint": [
+    {
+      "type": 0,
+      "value": "\u200F\u202ESharper picture. Needs a 4K screen and a fast connection, and uses more storage.\u202C"
     }
   ],
   "web.requests.remove.action": [

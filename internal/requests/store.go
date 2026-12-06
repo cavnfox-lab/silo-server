@@ -132,12 +132,17 @@ type Store interface {
 	DeleteTarget(ctx context.Context, requestID string, id int64, leaseUntil time.Time) error
 	// UpdateTargetStatus writes only a queued or downloading target, and
 	// answers ErrInvalidState for one that already completed or failed. It
-	// also clears the target's download progress when it completes or fails.
+	// also clears the target's download progress and plugin wording when it
+	// completes or fails.
 	UpdateTargetStatus(ctx context.Context, targetID int64, status Status, externalID, externalStatus, lastErr string, actor Viewer) (*Request, error)
 	// UpdateTargetDownload stores a target's download progress, or clears it
 	// when progress is nil, only while the target is queued or downloading. It
 	// leaves updated_at, the request aggregate and the request's history alone.
 	UpdateTargetDownload(ctx context.Context, targetID int64, progress *DownloadProgress) error
+	// UpdateTargetWording stores a queued or downloading target's plugin
+	// wording, or clears it when empty. Like UpdateTargetDownload, it leaves
+	// updated_at, the request aggregate and the request's history alone.
+	UpdateTargetWording(ctx context.Context, targetID int64, wording StatusWording) error
 	// MarkTargetDownloadChecked records that a pass asked about a target
 	// with progress and got no status back, without changing the progress.
 	MarkTargetDownloadChecked(ctx context.Context, targetID int64) error

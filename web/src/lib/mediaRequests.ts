@@ -6,6 +6,7 @@ import type {
   RequestMediaResult,
   RequestMediaSeason,
   RequestSeasonProgress,
+  RequestWording,
   RequestMediaType,
   RequestSearchMediaType,
   RequestUserState,
@@ -78,6 +79,30 @@ export function requestDisplayState(
     default:
       return undefined;
   }
+}
+
+/**
+ * The router plugin's own words to show in place of the generic Processing
+ * label, or undefined to show Silo's. Only a processing request has them (a
+ * finished, declined or failed one keeps Silo's words), and live download
+ * progress wins while bytes are moving: a download in the downloading phase,
+ * or in a phase this client does not know, shows its percentage and time left
+ * instead. A wording without a label is ignored. The text is the plugin's:
+ * render it as plain text and do not translate it.
+ */
+export function requestDisplayWording(
+  request: Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">,
+): RequestWording | undefined {
+  const wording = request.wording;
+  if (!wording?.label) return undefined;
+  if (requestDisplayState(request.status, request.outcome, request.state) !== "processing") {
+    return undefined;
+  }
+  const phase = request.download?.phase;
+  const moving =
+    phase !== undefined &&
+    !["queued", "paused", "stalled", "importing", "import_blocked"].includes(phase);
+  return moving ? undefined : wording;
 }
 
 export function formatRequestDisplayState(state: RequestDisplayState): string {

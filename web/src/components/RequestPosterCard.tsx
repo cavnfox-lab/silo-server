@@ -8,6 +8,7 @@ import {
   formatSeasonProgress,
   requestDetailHref,
   requestDisplayState,
+  requestDisplayWording,
   tmdbImageURL,
   type RequestDisplayState,
 } from "@/lib/mediaRequests";
@@ -131,6 +132,7 @@ function DiscoverCard({
 function MineCard({ request, fluid, onCancel, isCancelling }: Omit<MineProps, "variant">) {
   const t = useT();
   const state = requestDisplayState(request.status, request.outcome, request.state);
+  const wording = requestDisplayWording(request);
   const isClosed =
     request.outcome === "failed" ||
     request.outcome === "declined" ||
@@ -141,7 +143,12 @@ function MineCard({ request, fluid, onCancel, isCancelling }: Omit<MineProps, "v
       ? formatSeasonProgress(request.season_progress)
       : "";
   const hasDetails = Boolean(
-    seasons || progress || request.last_error || request.outcome_reason || onCancel,
+    seasons ||
+    progress ||
+    wording?.detail ||
+    request.last_error ||
+    request.outcome_reason ||
+    onCancel,
   );
 
   return (
@@ -153,12 +160,27 @@ function MineCard({ request, fluid, onCancel, isCancelling }: Omit<MineProps, "v
       href={requestDetailHref(request.media_type, request.tmdb_id)}
       fluid={fluid}
       dim={isClosed}
-      badge={state ? <RequestStatusBadge state={state} overlay className={BADGE_CLASS} /> : null}
+      badge={
+        state ? (
+          <RequestStatusBadge
+            state={state}
+            label={wording?.label}
+            title={wording?.detail || undefined}
+            overlay
+            className={BADGE_CLASS}
+          />
+        ) : null
+      }
     >
       {hasDetails ? (
         <>
           {seasons ? <p className={DETAIL_CLASS}>{seasons}</p> : null}
           {progress ? <p className={DETAIL_CLASS}>{progress}</p> : null}
+          {wording?.detail ? (
+            <p dir="auto" className={DETAIL_CLASS} title={wording.detail}>
+              {wording.detail}
+            </p>
+          ) : null}
           {request.last_error ? (
             <p
               className="text-destructive mt-1 line-clamp-2 text-[0.75rem] leading-snug font-medium"

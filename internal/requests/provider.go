@@ -3,9 +3,13 @@ package requests
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
+	"strings"
+	"unicode"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/manifest"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -35,6 +39,9 @@ type RouterTarget struct {
 	ExternalStatus string
 	Status         Status
 	Message        string
+	// Wording is the plugin's own words for the target; zero when it sends none
+	// or sends wording the SDK's rules refuse.
+	Wording StatusWording
 }
 
 type RouterTargetRef struct {
@@ -49,6 +56,9 @@ type RouterTargetStatus struct {
 	Status         Status
 	ExternalStatus string
 	Message        string
+	// Wording is the plugin's own words for the target, as on RouterTarget.
+	// Zero means none, and clears the target's stored wording.
+	Wording StatusWording
 	// Progress is set by a plugin that declares reports_download_progress
 	// while the target has downloads in flight; nil means none.
 	Progress *DownloadProgress
@@ -181,6 +191,7 @@ func (p *pluginRouterProvider) Fulfill(ctx context.Context, installationID int, 
 			Quality: Quality(t.GetQuality()), ConnectionID: t.GetConnectionId(),
 			ExternalID: t.GetExternalId(), ExternalStatus: t.GetExternalStatus(),
 			Status: Status(t.GetStatus()), Message: t.GetMessage(),
+			Wording: wordingFromProto(t.GetWording()),
 		})
 	}
 	return targets, resp.GetMessage(), nil
@@ -210,10 +221,37 @@ func (p *pluginRouterProvider) CheckStatus(ctx context.Context, installationID i
 		out = append(out, RouterTargetStatus{
 			Quality: Quality(st.GetQuality()), ConnectionID: st.GetConnectionId(),
 			Status: Status(st.GetStatus()), ExternalStatus: st.GetExternalStatus(), Message: st.GetMessage(),
+			Wording:  wordingFromProto(st.GetWording()),
 			Progress: downloadProgressFromProto(st.GetProgress()),
 		})
 	}
 	return out, nil
+}
+
+// wordingFromProto reads a plugin's wording for a target. The text is untrusted:
+// wording the SDK's validator refuses (over 24 characters for the label, 140
+// for the detail, control characters, line breaks, surrounding space) is
+// dropped whole rather than cut, as the SDK directs hosts, and a detail with no
+// label is dropped because there is nothing to headline it.
+func wordingFromProto(w *pluginv1.RequestStatusWording) StatusWording {
+	if w == nil {
+		return StatusWording{}
+	}
+	if err := manifest.ValidateRequestStatusWording(w); err != nil {
+		slog.Debug("requests: plugin sent unusable status wording; ignoring it", "component", "requests", "err", err)
+		return StatusWording{}
+	}
+	if w.GetLabel() == "" {
+		return StatusWording{}
+	}
+	// Format characters (bidi overrides and isolates, zero-width characters)
+	// can disguise text on screen, so wording holding any is dropped whole.
+	hasFormat := func(r rune) bool { return unicode.Is(unicode.Cf, r) }
+	if strings.IndexFunc(w.GetLabel(), hasFormat) >= 0 || strings.IndexFunc(w.GetDetail(), hasFormat) >= 0 {
+		slog.Debug("requests: plugin sent status wording with format characters; ignoring it", "component", "requests")
+		return StatusWording{}
+	}
+	return StatusWording{Label: w.GetLabel(), Detail: w.GetDetail()}
 }
 
 // downloadProgressFromProto normalizes a plugin's progress report. An unknown

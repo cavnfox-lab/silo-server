@@ -41,6 +41,7 @@ import {
   requestDetailHref,
   requestDiscoverSectionHref,
   requestDisplayState,
+  requestDisplayWording,
   requestSearchHref,
   tmdbImageURL,
   type RequestDisplayState,
@@ -463,6 +464,7 @@ function RequestRow({
 }) {
   const t = useT();
   const state = requestDisplayState(request.status, request.outcome, request.state);
+  const wording = requestDisplayWording(request);
   const href = requestDetailHref(request.media_type, request.tmdb_id);
   const poster = tmdbImageURL(request.poster_path, "w154");
   const MediaIcon = request.media_type === "series" ? Tv : Film;
@@ -515,9 +517,20 @@ function RequestRow({
                 {request.title}
               </span>
             )}
-            {state ? <RequestStatusBadge state={state} /> : null}
+            {state ? (
+              <RequestStatusBadge
+                state={state}
+                label={wording?.label}
+                title={wording?.detail || undefined}
+              />
+            ) : null}
           </div>
           <p className="text-muted-foreground text-xs">{details.join(" · ")}</p>
+          {wording?.detail ? (
+            <p dir="auto" className="text-muted-foreground text-xs break-words">
+              {wording.detail}
+            </p>
+          ) : null}
           {request.download ? (
             <RequestDownloadProgress
               download={request.download}

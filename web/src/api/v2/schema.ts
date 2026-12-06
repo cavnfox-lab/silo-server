@@ -35518,6 +35518,8 @@ export interface components {
        * @example 2026-01-02T03:04:05.000Z
        */
       updated_at: string;
+      /** @description The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it */
+      wording?: components["schemas"]["RequestWording"];
       /**
        * Format: int64
        * @example 1995
@@ -39954,6 +39956,20 @@ export interface components {
        * @example 2026-01-02T03:04:05.000Z
        */
       updated_at: string;
+      /** @description The plugin's own words for this target, while it is queued or downloading and the plugin sends them. Visible to the requester */
+      wording?: components["schemas"]["RequestWording"];
+    };
+    RequestWording: {
+      /**
+       * @description A longer explanation, at most 140 characters, one line; show it as secondary text
+       * @example Looking for a release
+       */
+      detail?: string;
+      /**
+       * @description A short label, at most 24 characters, one line
+       * @example Searching
+       */
+      label: string;
     };
     RootOverride: {
       /** @example tt0113277 */

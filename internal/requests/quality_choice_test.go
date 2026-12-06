@@ -36,7 +36,7 @@ func TestAllowedQualitiesChoice(t *testing.T) {
 		{"no choice, HD ceiling: HD only", false, "1080p", "", []Quality{Quality1080p}},
 		{"1080p choice, 4K ceiling: one 1080p", false, "", Quality1080p, []Quality{Quality1080p}},
 		{"2160p choice: exactly 2160p", false, "", Quality2160p, []Quality{Quality2160p}},
-		{"2160p choice stays after the ceiling drops", false, "1080p", Quality2160p, []Quality{Quality2160p}},
+		{"2160p choice falls back to 1080p after the ceiling drops", false, "1080p", Quality2160p, []Quality{Quality1080p}},
 		{"force dual outranks a stored choice", true, "1080p", Quality1080p, []Quality{Quality1080p, Quality2160p}},
 		{"no choice under force dual: both", true, "1080p", "", []Quality{Quality1080p, Quality2160p}},
 	} {
@@ -191,5 +191,60 @@ func TestChosenQualityIsTheOnlyOneSubmitted(t *testing.T) {
 				t.Fatalf("targets = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAllowedQualitiesStored4KFailedLookupGrantsNothing(t *testing.T) {
+	store := qualityChoiceStore(true, false)
+	svc := newTestService(store)
+	svc.SetEntitlementResolver(failingCeiling{})
+	got, resolved := svc.allowedQualities(context.Background(), Request{ID: "r1", RequestedByUserID: 7, Quality: Quality2160p}, store.settings)
+	if !slices.Equal(got, []Quality{Quality1080p}) || resolved {
+		t.Fatalf("allowed = %v resolved = %v, want 1080p and unresolved", got, resolved)
+	}
+}
+
+// A chosen quality that a routing rule skips fails the request with a clear
+// message instead of leaving it approved with nothing sent.
+func TestSubmitRoutedChosenQualitySkippedFailsVisibly(t *testing.T) {
+	store := routingStore(capturedFacts(RoutingFacts{}))
+	store.settings.RequestsEnabled = true
+	store.settings.QualityChoice = true
+	store.routes = []Route{{ID: "fallback", MediaType: MediaTypeMovie, Position: 1000, Name: "Everything else", Enabled: true, IsFallback: true,
+		HD: RouteDestination{IntegrationID: "radarr-hd"}, SkipUHD: true}}
+	store.requests["r1"].Quality = Quality2160p
+	svc, router := newRoutedService(store)
+	svc.SetEntitlementResolver(fixedCeiling{q: ""})
+
+	if _, err := svc.submitApprovedRequest(context.Background(), *store.requests["r1"], Viewer{}, nil); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	got := store.requests["r1"]
+	if got.Outcome != OutcomeFailed || got.LastError != "a routing rule skips 4K for this title" {
+		t.Fatalf("request = outcome %q error %q, want failed with the skip message", got.Outcome, got.LastError)
+	}
+	if len(router.fulfillLog) != 0 {
+		t.Fatalf("fulfill calls = %+v, want none", router.fulfillLog)
+	}
+}
+
+// A stored 4K choice whose requester lost 4K before submission goes out as
+// 1080p; the stored choice itself is left alone.
+func TestSubmitRoutedStored4KFallsBackWhenCeilingDropped(t *testing.T) {
+	store := routingStore(capturedFacts(RoutingFacts{}))
+	store.settings.RequestsEnabled = true
+	store.settings.QualityChoice = true
+	store.requests["r1"].Quality = Quality2160p
+	svc, router := newRoutedService(store)
+	svc.SetEntitlementResolver(fixedCeiling{q: "1080p"})
+
+	if _, err := svc.submitApprovedRequest(context.Background(), *store.requests["r1"], Viewer{}, nil); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if len(router.fulfillLog) != 1 || router.fulfillLog[0].qualities[0] != Quality1080p {
+		t.Fatalf("fulfill calls = %+v, want one 1080p call", router.fulfillLog)
+	}
+	if store.requests["r1"].Quality != Quality2160p {
+		t.Fatalf("stored quality = %q, want it left as chosen", store.requests["r1"].Quality)
 	}
 }

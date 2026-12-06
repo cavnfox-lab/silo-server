@@ -2,6 +2,8 @@ package requests
 
 import (
 	"time"
+
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/manifest"
 )
 
 type MediaType string
@@ -73,6 +75,45 @@ type Target struct {
 	// Download is how far the target's downloads are, while its plugin reports
 	// any (v2 only).
 	Download *DownloadProgress `json:"-"`
+	// Wording is the label and detail the target's router plugin last sent for
+	// it, empty when it sends none or the target is finished (v2 only).
+	Wording StatusWording `json:"-"`
+}
+
+// StatusWording is a router plugin's own words for a queued or downloading
+// target: a short label and a longer detail, both single-line plain text of at
+// most MaxWordingLabelRunes and MaxWordingDetailRunes characters. It is
+// untrusted: clients render it as text, never as markup. The zero value means
+// the plugin sent none, and a wording without a label is never kept.
+type StatusWording struct {
+	Label  string
+	Detail string
+}
+
+// Limits on StatusWording, in characters; the plugin SDK's own.
+const (
+	MaxWordingLabelRunes  = manifest.MaxRequestWordingLabelRunes
+	MaxWordingDetailRunes = manifest.MaxRequestWordingDetailRunes
+)
+
+// Empty reports whether there is nothing to show.
+func (w StatusWording) Empty() bool { return w.Label == "" }
+
+// Wording is the plugin wording to show for the request in place of its
+// generic status: the first live target with any, downloading before queued
+// (so a request with one target moving and one waiting reads as moving), then
+// in quality order. Empty when no queued or downloading target carries wording;
+// a finished target's wording is never used. Callers show live download
+// progress ahead of it.
+func (r *Request) Wording() StatusWording {
+	for _, live := range []Status{StatusDownloading, StatusQueued} {
+		for _, t := range r.Targets {
+			if t.Status == live && !t.Wording.Empty() {
+				return t.Wording
+			}
+		}
+	}
+	return StatusWording{}
 }
 
 // DownloadPhase is where a target's downloads are, as its router plugin
