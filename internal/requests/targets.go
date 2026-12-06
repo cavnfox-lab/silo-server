@@ -351,12 +351,13 @@ func (r *Repository) UpdateTargetWording(ctx context.Context, targetID int64, wo
 // MarkTargetDownloadChecked records that a pass asked about a target's
 // download without getting its status back. It moves the target to the back
 // of the download refresh rotation and leaves the progress, and when it was
-// last heard from, alone. A target without progress, or no longer queued or
-// downloading, is not written.
+// last heard from, alone. A target no longer queued or downloading is not
+// written. A queued target without progress is stamped too: it is polled for
+// its first progress, and the stamp moves it back in the rotation.
 func (r *Repository) MarkTargetDownloadChecked(ctx context.Context, targetID int64) error {
 	if _, err := r.pool.Exec(ctx, `
 		UPDATE media_request_targets SET download_checked_at = now()
-		WHERE id = $1 AND status IN ('queued', 'downloading') AND download_phase IS NOT NULL`, targetID); err != nil {
+		WHERE id = $1 AND status IN ('queued', 'downloading')`, targetID); err != nil {
 		return fmt.Errorf("mark target download checked: %w", err)
 	}
 	return nil

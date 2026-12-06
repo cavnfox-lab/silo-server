@@ -585,15 +585,18 @@ season is complete.
 
 A second task, `refresh_request_downloads`, runs every minute between reconcile
 passes (see [Download progress](#download-progress)). It asks only about
-targets in `downloading` that already have download progress and whose plugin
-declares `reports_download_progress`, and applies what the plugin answers
+targets in `downloading` that already have download progress, and targets that
+became `queued` in the last 30 minutes (just sent, or sent again), and only
+when their plugin declares `reports_download_progress`; it applies what the plugin answers
 through the same code as reconcile: status transitions and download progress.
 It submits nothing, checks no library presence and sends no notification; those
-stay with the reconcile pass. `queued` targets stay on the five-minute cadence
-on purpose: a requested but unreleased movie can sit `queued` for months, and
-polling it every minute would multiply calls to the download server for
-nothing. A scheduled run is skipped, without a task history entry, while no
-downloading target has progress.
+stay with the reconcile pass. A `queued` target older than 30 minutes stays on
+the five-minute cadence on purpose: a requested but unreleased movie can sit
+`queued` for months, and polling it every minute would multiply calls to the
+download server for nothing. The 30-minute window is measured from the target's
+`updated_at`, which dates its last status change. A scheduled run is skipped,
+without a task history entry, while no downloading target has progress and no
+target has been queued for under 30 minutes.
 
 Two advisory locks keep the passes apart. The reconcile lock lets one server
 run each reconcile pass; the others skip. The request target write lock keeps
@@ -648,11 +651,17 @@ usually a blip, until the last report is 15 minutes old; the next unanswered
 pass then clears it, so a frozen figure stops showing and clients stop polling
 for it.
 
-The reconcile pass records a download's first progress, so progress appears
-within one reconcile pass of a download starting. From then on the refresh
-task refreshes it every minute, taking requests by their downloading target
-with progress asked about longest ago (`download_checked_at`), at most 200 a
-minute. A target counts as asked about whether or not its server answered, so
+For the first 30 minutes after a target is sent, the refresh task also asks
+about it while it is still `queued`, so a download that starts seconds after
+the plugin's first answer shows its progress, or its completion, within a
+minute instead of waiting for the next reconcile pass. After that window the
+reconcile pass records a download's first progress, so it appears within one
+reconcile pass of a download starting. The refresh task refreshes progress every
+minute, taking requests by their live target (downloading with progress, or
+recently queued) asked about longest ago (`download_checked_at`, a queued target
+never asked about first), at most 200 a minute. A recently queued target is
+marked asked about whether or not it has progress, so it rotates like the rest.
+Targets whose plugin does not report progress are not asked. A target counts as asked about whether or not its server answered, so
 one that stops answering takes its turn and moves to the back instead of
 heading every batch. A target leaves the refresh task as soon as its progress
 clears. A downloading target without progress stays with the reconcile pass

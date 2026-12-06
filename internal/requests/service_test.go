@@ -1045,10 +1045,11 @@ func (f *fakeStore) ListLibraryWaitCandidates(context.Context, int) ([]*Request,
 }
 
 // ListDownloadingRequests mirrors the repository: active requests with a
-// downloading target that has progress, by the one asked about longest ago,
-// then id. A seeded target that was never asked about counts as asked when
-// its progress was reported.
-func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int) ([]*Request, error) {
+// downloading target that has progress, or a queued target updated after
+// queuedSince, by the one asked about longest ago, then id. A seeded target
+// that was never asked about counts as asked when its progress was reported,
+// and a queued one without progress as asked at the beginning of time.
+func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int, queuedSince time.Time) ([]*Request, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	type candidate struct {
@@ -1063,11 +1064,12 @@ func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int) ([]*Re
 		}
 		var checked *time.Time
 		for _, t := range targets {
-			if t.Status != StatusDownloading || t.Download == nil {
+			recentQueued := t.Status == StatusQueued && t.UpdatedAt.After(queuedSince)
+			if !recentQueued && (t.Status != StatusDownloading || t.Download == nil) {
 				continue
 			}
 			at, ok := f.downloadChecked[t.ID]
-			if !ok {
+			if !ok && t.Download != nil {
 				at = t.Download.UpdatedAt
 			}
 			if checked == nil || at.Before(*checked) {
@@ -1808,7 +1810,7 @@ func (f *fakeStore) UpdateTargetDownload(_ context.Context, targetID int64, prog
 }
 
 // MarkTargetDownloadChecked mirrors the repository: it stamps a queued or
-// downloading target that has progress as asked about now, leaving the
+// downloading target as asked about now, leaving the
 // progress alone, and records the stamp in downloadChecks.
 func (f *fakeStore) MarkTargetDownloadChecked(_ context.Context, targetID int64) error {
 	f.mu.Lock()
@@ -1821,7 +1823,7 @@ func (f *fakeStore) MarkTargetDownloadChecked(_ context.Context, targetID int64)
 			if t.ID != targetID {
 				continue
 			}
-			if t.Download == nil || (t.Status != StatusQueued && t.Status != StatusDownloading) {
+			if t.Status != StatusQueued && t.Status != StatusDownloading {
 				return nil
 			}
 			if f.downloadChecked == nil {

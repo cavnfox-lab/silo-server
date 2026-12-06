@@ -466,28 +466,33 @@ func (r *Repository) ListReconciliationCandidates(ctx context.Context, limit int
 }
 
 // ListDownloadingRequests returns active requests with a downloading target
-// that has download progress, the one asked about longest ago first: a
-// request is as due as its most overdue such target. A target counts as asked
-// whether or not its server answered, so one that stops answering takes its
-// turn and moves to the back instead of heading every batch. A downloading
-// target without progress is not listed, however many there are, so targets
-// whose plugin never reports any (or has nothing queued) cannot crowd the
-// batch; the reconcile pass records a download's first progress.
-func (r *Repository) ListDownloadingRequests(ctx context.Context, limit int) ([]*Request, error) {
+// that has download progress, or a queued target that became queued after
+// queuedSince (just sent, so its download may be about to start), the one
+// asked about longest ago first: a request is as due as its most overdue such
+// target. A target counts as asked whether or not its server answered, so one
+// that stops answering takes its turn and moves to the back instead of
+// heading every batch; a queued target never asked about comes first. A
+// downloading target without progress is not listed, however many there are,
+// so targets whose plugin never reports any (or has nothing queued) cannot
+// crowd the batch; the reconcile pass records a download's first progress. A
+// queued target older than queuedSince is left to the reconcile pass, since a
+// title can sit queued for months.
+func (r *Repository) ListDownloadingRequests(ctx context.Context, limit int, queuedSince time.Time) ([]*Request, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
 	rows, err := r.pool.Query(ctx, requestSelectSQL()+`
 		JOIN (
-			SELECT request_id, min(download_checked_at) AS checked_at
+			SELECT request_id, min(coalesce(download_checked_at, '-infinity'::timestamptz)) AS checked_at
 			FROM media_request_targets
-			WHERE status = 'downloading' AND download_phase IS NOT NULL
+			WHERE (status = 'downloading' AND download_phase IS NOT NULL)
+			   OR (status = 'queued' AND updated_at > $2)
 			GROUP BY request_id
 		) downloading ON downloading.request_id = media_requests.id
 		WHERE outcome = 'active'
-		ORDER BY downloading.checked_at NULLS FIRST, media_requests.id
+		ORDER BY downloading.checked_at, media_requests.id
 		LIMIT $1
-	`, limit)
+	`, limit, queuedSince)
 	if err != nil {
 		return nil, fmt.Errorf("list downloading requests: %w", err)
 	}

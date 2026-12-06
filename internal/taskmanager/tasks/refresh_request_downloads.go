@@ -17,8 +17,8 @@ type RequestDownloadRefresher interface {
 }
 
 // RefreshRequestDownloadsTask refreshes the status and download progress of
-// downloading request targets whose router plugin reports progress, between
-// reconcile passes. It tries the request target write lock without waiting,
+// downloading request targets, and of targets queued in the last 30 minutes,
+// whose router plugin reports progress, between reconcile passes. It tries the request target write lock without waiting,
 // so one server runs each pass, and it skips while a reconcile pass holds the
 // lock anywhere in the cluster: the two never write the same target at once,
 // and a reconcile pass waits for a refresh pass instead of skipping. Each pass
@@ -59,8 +59,9 @@ func (t *RefreshRequestDownloadsTask) DefaultTriggers() []taskmanager.TriggerCon
 }
 
 // ShouldRun skips a scheduled run while no downloading target has progress to
-// refresh, so an idle server records no run every minute. The reconcile pass
-// finds a download's first progress.
+// refresh and no target was queued in the last 30 minutes, so an idle server
+// records no run every minute. Older queued targets wait for the reconcile
+// pass, which also finds a download's first progress.
 func (t *RefreshRequestDownloadsTask) ShouldRun(ctx context.Context) (bool, error) {
 	if t == nil || t.refresher == nil {
 		return false, nil

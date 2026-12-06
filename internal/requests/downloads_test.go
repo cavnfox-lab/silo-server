@@ -136,6 +136,92 @@ func TestRefreshDownloadsPollsOnlyDownloadingTargetsOfProgressPlugins(t *testing
 // answering and each call to it would run to the router's deadline. The call
 // in flight is cut, its target goes to the back of the rotation, and the
 // requests left over wait for the next pass without failing this one.
+// seedQueuedTarget stores a queued target without progress that became queued
+// age ago.
+func seedQueuedTarget(t *testing.T, store *fakeStore, service *Service, requestID, connection string, age time.Duration) Target {
+	t.Helper()
+	seedDownloadTarget(t, store, requestID, connection, Quality1080p, StatusQueued, nil)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.targets[requestID][0].UpdatedAt = service.now().Add(-age)
+	return store.targets[requestID][0]
+}
+
+// A target sent a moment ago is asked about before the reconcile pass would,
+// so a download that starts at once shows its progress, and it moves on
+// through the same status path as reconcile.
+func TestRefreshDownloadsPollsFreshQueuedTarget(t *testing.T) {
+	store := newFakeStore()
+	service, router := downloadRefreshService(store)
+	seedQueuedTarget(t, store, service, "req-fresh", "router-1", time.Minute)
+	progress := &DownloadProgress{Phase: DownloadPhaseDownloading, BytesTotal: 1000, BytesLeft: 900, Downloads: 1}
+	router.statuses = []RouterTargetStatus{{Quality: Quality1080p, ConnectionID: "router-1", Status: StatusDownloading, Progress: progress}}
+
+	if has, err := service.HasDownloadsToRefresh(context.Background()); err != nil || !has {
+		t.Fatalf("HasDownloadsToRefresh = %v, %v; want true for a fresh queued target", has, err)
+	}
+	result, err := service.RefreshDownloads(context.Background(), 200, 0)
+	if err != nil {
+		t.Fatalf("RefreshDownloads: %v", err)
+	}
+	if result.Checked != 1 || result.Updated != 1 || router.statusCalls != 1 {
+		t.Fatalf("result = %+v, status calls = %d; want one request checked and updated", result, router.statusCalls)
+	}
+	got := onlyTarget(t, store, "req-fresh")
+	if got.Status != StatusDownloading || !sameProgress(got.Download, progress) {
+		t.Fatalf("target = %+v, want downloading with %+v", got, progress)
+	}
+}
+
+// A fresh queued target the plugin still reports as queued is stamped asked
+// about, so it takes its turn behind the others.
+func TestRefreshDownloadsRotatesFreshQueuedTarget(t *testing.T) {
+	store := newFakeStore()
+	service, router := downloadRefreshService(store)
+	target := seedQueuedTarget(t, store, service, "req-fresh", "router-1", time.Minute)
+	router.statuses = []RouterTargetStatus{{Quality: Quality1080p, ConnectionID: "router-1", Status: StatusQueued}}
+	if _, err := service.RefreshDownloads(context.Background(), 200, 0); err != nil {
+		t.Fatalf("RefreshDownloads: %v", err)
+	}
+	if !slices.Equal(store.downloadChecks, []int64{target.ID}) {
+		t.Fatalf("checks = %v, want the queued target marked asked about", store.downloadChecks)
+	}
+	if got := onlyTarget(t, store, "req-fresh"); got.Status != StatusQueued {
+		t.Fatalf("status = %v, want queued", got.Status)
+	}
+}
+
+func TestRefreshDownloadsLeavesOldQueuedTargetToReconcile(t *testing.T) {
+	store := newFakeStore()
+	service, router := downloadRefreshService(store)
+	seedQueuedTarget(t, store, service, "req-old", "router-1", 2*time.Hour)
+	router.statuses = []RouterTargetStatus{{Quality: Quality1080p, ConnectionID: "router-1", Status: StatusDownloading}}
+	if has, err := service.HasDownloadsToRefresh(context.Background()); err != nil || has {
+		t.Fatalf("HasDownloadsToRefresh = %v, %v; want false for an old queued target", has, err)
+	}
+	result, err := service.RefreshDownloads(context.Background(), 200, 0)
+	if err != nil || result != (DownloadRefreshResult{}) || router.statusCalls != 0 {
+		t.Fatalf("result = %+v, %v, status calls = %d; want nothing asked", result, err, router.statusCalls)
+	}
+	if got := onlyTarget(t, store, "req-old"); got.Status != StatusQueued {
+		t.Fatalf("status = %v, want queued", got.Status)
+	}
+}
+
+func TestRefreshDownloadsSkipsFreshQueuedTargetOfNonReportingPlugin(t *testing.T) {
+	store := newFakeStore()
+	service, router := downloadRefreshService(store)
+	seedQueuedTarget(t, store, service, "req-legacy", "router-2", time.Minute)
+	router.statuses = []RouterTargetStatus{{Quality: Quality1080p, ConnectionID: "router-2", Status: StatusDownloading}}
+	result, err := service.RefreshDownloads(context.Background(), 200, 0)
+	if err != nil || result.Checked != 0 || router.statusCalls != 0 {
+		t.Fatalf("result = %+v, %v, status calls = %d; want no call to a plugin without progress", result, err, router.statusCalls)
+	}
+	if got := onlyTarget(t, store, "req-legacy"); got.Status != StatusQueued {
+		t.Fatalf("status = %v, want queued", got.Status)
+	}
+}
+
 func TestRefreshDownloadsStopsWhenItsBudgetRunsOut(t *testing.T) {
 	store := newFakeStore()
 	service, router := downloadRefreshService(store)
@@ -174,7 +260,7 @@ func TestRefreshDownloadsStopsWhenItsBudgetRunsOut(t *testing.T) {
 	if !slices.Equal(store.downloadChecks, []int64{hungA.ID}) || onlyTarget(t, store, "req-hung-a").Download == nil {
 		t.Fatalf("checks = %v; want the cut request's target marked asked about, its progress kept", store.downloadChecks)
 	}
-	next, err := store.ListDownloadingRequests(context.Background(), 200)
+	next, err := store.ListDownloadingRequests(context.Background(), 200, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,14 +334,17 @@ func TestListDownloadingRequestsOrderDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := repo.ListDownloadingRequests(ctx, 10)
+	// Rows are created just now, so a cutoff in the future leaves out the
+	// recently queued targets this test is not about.
+	noRecentQueued := time.Now().Add(time.Hour)
+	got, err := repo.ListDownloadingRequests(ctx, 10, noRecentQueued)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ids, want := requestIDs(got), []string{"dl-d", "dl-e", "dl-f", "dl-a"}; !slices.Equal(ids, want) {
 		t.Fatalf("downloading requests = %v, want %v", ids, want)
 	}
-	limited, err := repo.ListDownloadingRequests(ctx, 2)
+	limited, err := repo.ListDownloadingRequests(ctx, 2, noRecentQueued)
 	if err != nil {
 		t.Fatal(err)
 	}

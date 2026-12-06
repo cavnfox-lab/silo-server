@@ -29,7 +29,7 @@ type Store interface {
 	// ListDownloadingRequests returns active requests with a downloading
 	// target that has download progress, for the download refresh pass, the
 	// least recently asked about first. Targets without progress are ignored.
-	ListDownloadingRequests(ctx context.Context, limit int) ([]*Request, error)
+	ListDownloadingRequests(ctx context.Context, limit int, queuedSince time.Time) ([]*Request, error)
 	// ListFulfilledUnnotified returns completed requests whose fulfillment
 	// notification has not fired yet (presence-gated notify pass).
 	ListFulfilledUnnotified(ctx context.Context, limit int) ([]*Request, error)
