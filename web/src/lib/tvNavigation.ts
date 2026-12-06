@@ -5,6 +5,10 @@
 // The handler listens on window, after every document listener, and skips an
 // event another handler has claimed (`defaultPrevented`). Carousels, menus,
 // sliders and the player keep their own arrow keys; this fills the rest.
+//
+// One case is taken first, in the capture phase: a closed select or menu
+// button. Those open on an arrow key, so a person moving down a page fell
+// into every picker on the way. On a TV the arrows pass them and Enter opens.
 
 import { detectFormFactor } from "@/player/form-factor";
 
@@ -19,6 +23,8 @@ export interface Box {
 
 const FOCUSABLE =
   'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+const CLOSED_POPUP_BUTTON =
+  'button[aria-expanded="false"][aria-haspopup], button[aria-expanded="false"][role="combobox"]';
 const MODAL =
   '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], dialog[open]';
 // The remote's Back button on webOS. Tizen and others send a key name instead.
@@ -109,26 +115,32 @@ function move(direction: Direction): boolean {
   if (keepsArrow(focused, direction)) return false;
 
   const options = candidates(focused);
+  let origin: Box;
+  let reachable = options;
   if (focused === null) {
-    // Nothing focused yet: start at the first control on screen.
-    const first =
-      options.find((element) => {
-        const box = element.getBoundingClientRect();
-        return box.bottom > 0 && box.top < window.innerHeight && box.right > 0;
-      }) ?? options[0];
-    if (!first) return false;
-    first.focus();
-    return true;
+    // Nothing focused yet: come in from the screen edge the arrow points away
+    // from, so Down lands on the control nearest the top centre rather than
+    // the first in the document, which is often a corner utility.
+    const { innerWidth: width, innerHeight: height } = window;
+    const x = direction === "right" ? 0 : direction === "left" ? width : width / 2;
+    const y = direction === "down" ? 0 : direction === "up" ? height : height / 2;
+    origin = { left: x, right: x, top: y, bottom: y };
+    reachable = options.filter((element) => {
+      const box = element.getBoundingClientRect();
+      return box.bottom > 0 && box.top < height && box.right > 0 && box.left < width;
+    });
+  } else {
+    origin = focused.getBoundingClientRect();
   }
 
   const index = pickInDirection(
-    focused.getBoundingClientRect(),
-    options.map((element) => element.getBoundingClientRect()),
+    origin,
+    reachable.map((element) => element.getBoundingClientRect()),
     direction,
   );
   // Nothing that way: leave the key alone so the page scrolls, which may
   // bring more controls in.
-  const next = options[index];
+  const next = reachable[index];
   if (!next) return false;
   next.focus();
   return true;
@@ -155,8 +167,19 @@ function handleKeyDown(event: KeyboardEvent) {
   if (direction && move(direction)) event.preventDefault();
 }
 
+function passClosedPopupButton(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const direction = KEY_DIRECTION[event.key];
+  if (!direction || !document.activeElement?.matches(CLOSED_POPUP_BUTTON)) return;
+  if (move(direction)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 /** Turns on arrow-key navigation when the browser is a TV. */
 export function installTvNavigation() {
   if (typeof window === "undefined" || detectFormFactor() !== "tv") return;
+  window.addEventListener("keydown", passClosedPopupButton, true);
   window.addEventListener("keydown", handleKeyDown);
 }
