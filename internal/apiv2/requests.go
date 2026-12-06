@@ -34,6 +34,8 @@ type RequestMediaState struct {
 	// Download is filled on the title detail and the watchlist titles only:
 	// search and discovery do not load each result's targets.
 	Download *RequestDownload `json:"download,omitempty" doc:"How far the active request's downloads are, while its download server reports them. Only the title detail (getRequestMediaDetail) and the watchlist titles (listWatchlistTitles) carry it"`
+	// Wording is filled on the same two responses as Download.
+	Wording *RequestWording `json:"wording,omitempty" doc:"The plugin's own words for the active request, taken from a downloading target before a queued one, while the request is queued or downloading and the plugin sends them. Absent otherwise. Live download progress, when present, is shown ahead of it. Only the title detail (getRequestMediaDetail) and the watchlist titles (listWatchlistTitles) carry it"`
 }
 
 // RequestDownload is how far downloads are, as the download server last
@@ -966,7 +968,7 @@ func requestSeasonProgressOf(progress []mediarequests.SeasonProgress) []RequestS
 }
 
 func requestMediaStateOf(s mediarequests.RequestState) RequestMediaState {
-	return RequestMediaState{Status: string(s.Status), Requestable: s.Requestable, Reason: s.Reason, RequestID: ID(s.RequestID), Following: s.Following, RequestedByViewer: s.RequestedByViewer, State: string(s.State), Download: requestDownloadOf(s.Download)}
+	return RequestMediaState{Status: string(s.Status), Requestable: s.Requestable, Reason: s.Reason, RequestID: ID(s.RequestID), Following: s.Following, RequestedByViewer: s.RequestedByViewer, State: string(s.State), Download: requestDownloadOf(s.Download), Wording: requestWordingOf(s.Wording)}
 }
 
 func requestMediaResultsOf(results []mediarequests.MediaResult) []RequestMediaResult {

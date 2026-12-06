@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { Film, Info, Library, RefreshCw, Tv } from "lucide-react";
 import BrandCarousel from "@/components/BrandCarousel";
@@ -463,6 +463,14 @@ function RequestRow({
   isRemoving: boolean;
 }) {
   const t = useT();
+  // /requests?tab=yours&request=<id> (the title page's request button) scrolls to
+  // and outlines that request.
+  const [searchParams] = useSearchParams();
+  const highlighted = searchParams.get("request") === request.id;
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: "center" });
+  }, [highlighted]);
   const state = requestDisplayState(request.status, request.outcome, request.state);
   const wording = requestDisplayWording(request);
   const href = requestDetailHref(request.media_type, request.tmdb_id);
@@ -487,7 +495,14 @@ function RequestRow({
   );
 
   return (
-    <li className="flex gap-3 py-3 sm:gap-4" data-request-id={request.id}>
+    <li
+      ref={rowRef}
+      className={cn(
+        "flex gap-3 py-3 sm:gap-4",
+        highlighted && "bg-accent/40 ring-primary/60 -mx-2 rounded-md px-2 ring-1",
+      )}
+      data-request-id={request.id}
+    >
       {linkTitle ? (
         <ViewTransitionLink to={href} tabIndex={-1} aria-hidden className={posterClass}>
           {posterContent}

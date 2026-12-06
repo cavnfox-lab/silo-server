@@ -152335,6 +152335,20 @@
       "value": "⟦Đöŵñļöåđîñĝ~~~~~⟧"
     }
   ],
+  "web.requests.download.downloadingPercent": [
+    {
+      "type": 0,
+      "value": "⟦Đöŵñļöåđîñĝ "
+    },
+    {
+      "type": 1,
+      "value": "percent"
+    },
+    {
+      "type": 0,
+      "value": "~~~~~⟧"
+    }
+  ],
   "web.requests.download.importBlocked": [
     {
       "type": 0,

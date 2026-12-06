@@ -6,6 +6,7 @@ import type {
   RequestMediaResult,
   RequestMediaSeason,
   RequestSeasonProgress,
+  RequestState,
   RequestWording,
   RequestMediaType,
   RequestSearchMediaType,
@@ -103,6 +104,20 @@ export function requestDisplayWording(
     phase !== undefined &&
     !["queued", "paused", "stalled", "importing", "import_blocked"].includes(phase);
   return moving ? undefined : wording;
+}
+
+/**
+ * What the title page's primary button says while the viewer's request
+ * processes: the plugin's label when it sent one and no bytes are moving,
+ * otherwise the generic state name. The detail is the small line under it.
+ */
+export function requestButtonWording(
+  request: Pick<RequestState, "status" | "state" | "wording" | "download">,
+): { label: string; detail?: string } | undefined {
+  const wording = request.status
+    ? requestDisplayWording({ ...request, status: request.status, outcome: "active" })
+    : undefined;
+  return wording ? { label: wording.label, detail: wording.detail || undefined } : undefined;
 }
 
 export function formatRequestDisplayState(state: RequestDisplayState): string {

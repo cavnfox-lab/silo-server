@@ -498,6 +498,9 @@ type RequestState struct {
 	// Download is the active request's download progress. Only the title
 	// detail fills it; search and discovery do not load targets (v2 only).
 	Download *DownloadProgress `json:"-"`
+	// Wording is the active request's plugin wording, under the same rules as
+	// Request.Wording. Only the title detail and the watchlist fill it (v2 only).
+	Wording StatusWording `json:"-"`
 }
 
 type MediaResult struct {

@@ -719,7 +719,7 @@ The v2 API gives every viewer, requester included, `wording` (`label`, and
 on the server: the first queued or downloading target that has wording,
 downloading before queued, then in quality order. It is absent for a request
 that is declined, cancelled, failed or completed, so those states keep Silo's
-words. The title detail's request state does not carry it.
+words. The title detail's request state (and the watchlist titles') carries the same derived `wording`, under the same rules, so the title page's button can show it. That button links the requester to `/requests?tab=yours&request=<id>`, where the Requests page scrolls to and outlines that request.
 
 A client shows the request's `wording` in place of the generic Processing
 label, and the detail as secondary text, with one exception: live download

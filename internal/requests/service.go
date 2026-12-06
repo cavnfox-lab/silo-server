@@ -727,7 +727,7 @@ func (s *Service) GetDetail(ctx context.Context, viewer Viewer, mediaType MediaT
 	}
 	primaryState := requestStateFor(viewer, policy, available, primaryRequests[raw.ID])
 	primaryState.Following = primaryRequests[raw.ID] != nil && primaryFollowing[raw.ID]
-	if primaryState.Download, err = s.activeRequestDownload(ctx, primaryRequests[raw.ID]); err != nil {
+	if primaryState.Download, primaryState.Wording, err = s.activeRequestDownload(ctx, primaryRequests[raw.ID]); err != nil {
 		return nil, err
 	}
 

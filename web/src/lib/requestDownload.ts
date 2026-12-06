@@ -28,7 +28,7 @@ export function requestDownloadPercent(download: RequestDownload): number | unde
 }
 
 /**
- * "Downloading · 43% · about 12 min left", or the phase alone. The estimate
+ * "Downloading 43% · about 12 min left", or the phase alone. The estimate
  * is left out once it has passed, or when the server last heard from the
  * download server more than ten minutes ago. A phase this client does not
  * know reads as Downloading. Admin views call a blocked import what it is;
@@ -56,9 +56,14 @@ export function formatRequestDownload(
     default:
       return t("web.requests.download.downloading");
   }
-  const parts = [t("web.requests.download.downloading")];
   const percent = requestDownloadPercent(download);
-  if (percent !== undefined) parts.push(t("web.common.format.percent", { percent }));
+  const parts = [
+    percent !== undefined
+      ? t("web.requests.download.downloadingPercent", {
+          percent: t("web.common.format.percent", { percent }),
+        })
+      : t("web.requests.download.downloading"),
+  ];
   const left = downloadTimeLeft(download, now);
   if (left) parts.push(t("web.requests.download.timeLeft", { time: left }));
   return parts.join(" · ");

@@ -1965,6 +1965,8 @@ export interface RequestState {
   state?: RequestUserState;
   /** How far the active request's downloads are. Only the title detail carries it. */
   download?: RequestDownload;
+  /** The plugin's own words for the active request while it processes. Only the title detail carries it. */
+  wording?: RequestWording;
 }
 
 /**

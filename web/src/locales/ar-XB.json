@@ -147119,6 +147119,16 @@
       "value": "\u200F\u202EDownloading\u202C"
     }
   ],
+  "web.requests.download.downloadingPercent": [
+    {
+      "type": 0,
+      "value": "\u200F\u202EDownloading \u202C"
+    },
+    {
+      "type": 1,
+      "value": "percent"
+    }
+  ],
   "web.requests.download.importBlocked": [
     {
       "type": 0,

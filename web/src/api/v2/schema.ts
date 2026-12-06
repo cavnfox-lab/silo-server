@@ -39889,6 +39889,8 @@ export interface components {
        * @example pending
        */
       status?: string;
+      /** @description The plugin's own words for the active request, taken from a downloading target before a queued one, while the request is queued or downloading and the plugin sends them. Absent otherwise. Live download progress, when present, is shown ahead of it. Only the title detail (getRequestMediaDetail) and the watchlist titles (listWatchlistTitles) carry it */
+      wording?: components["schemas"]["RequestWording"];
     };
     RequestSeasonProgress: {
       /**

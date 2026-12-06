@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MediaRequest } from "@/api/types";
-import { requestDisplayWording } from "./mediaRequests";
+import { requestButtonWording, requestDisplayWording } from "./mediaRequests";
 
 const wording = { label: "Searching", detail: "Looking for a release" };
 const base: Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download"> = {
@@ -50,5 +50,25 @@ describe("requestDisplayWording", () => {
     ] as const) {
       expect(requestDisplayWording({ ...base, state })).toBeUndefined();
     }
+  });
+});
+
+describe("requestButtonWording", () => {
+  const state = { status: "queued" as const, state: "processing" as const, wording };
+
+  it("gives the label and detail while the request processes", () => {
+    expect(requestButtonWording(state)).toEqual({
+      label: "Searching",
+      detail: "Looking for a release",
+    });
+    expect(requestButtonWording({ ...state, wording: { label: "Searching", detail: "" } })).toEqual(
+      { label: "Searching", detail: undefined },
+    );
+  });
+
+  it("leaves the generic label when bytes move or there is no wording", () => {
+    expect(requestButtonWording({ ...state, download: download("downloading") })).toBeUndefined();
+    expect(requestButtonWording({ ...state, wording: undefined })).toBeUndefined();
+    expect(requestButtonWording({ ...state, state: "pending", status: "pending" })).toBeUndefined();
   });
 });
