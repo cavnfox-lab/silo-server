@@ -26378,6 +26378,13 @@
             "minimum": 1,
             "type": "integer"
           },
+          "quality_choice": {
+            "description": "Let a requester whose playback ceiling allows 4K pick one quality (1080p or 2160p) per request instead of getting 1080p plus an automatic 4K copy; ignored while force_dual_quality is on; absent on update keeps the stored value",
+            "examples": [
+              false
+            ],
+            "type": "boolean"
+          },
           "requests_enabled": {
             "type": "boolean"
           },
@@ -43695,6 +43702,10 @@
             "description": "Whether a series already in the library can be requested for the seasons it is missing. False while a download server that takes series uses a request plugin that cannot fetch individual seasons, so such a series stays already_available.",
             "type": "boolean"
           },
+          "quality_choice": {
+            "description": "Whether this viewer picks one quality (1080p or 2160p) when requesting: the server lets requesters choose, force_dual_quality is off, and the viewer's playback ceiling allows 4K. When false, send no quality; the server decides as it always has. A client does not infer this from the playback ceiling.",
+            "type": "boolean"
+          },
           "rating_restrictions_enforced": {
             "type": "boolean"
           },
@@ -43740,6 +43751,7 @@
           "download_progress_supported",
           "watchlist_titles_supported",
           "watchlist_requests",
+          "quality_choice",
           "discover_rows_supported",
           "remove_failed_supported",
           "revision",
@@ -49039,6 +49051,13 @@
             ],
             "type": "string"
           },
+          "quality": {
+            "description": "The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it",
+            "examples": [
+              "1080p"
+            ],
+            "type": "string"
+          },
           "requested_by_profile_id": {
             "description": "Opaque identifier",
             "examples": [
@@ -49202,6 +49221,17 @@
           },
           "poster_path": {
             "description": "TMDB image path",
+            "type": "string"
+          },
+          "quality": {
+            "description": "The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)",
+            "enum": [
+              "1080p",
+              "2160p"
+            ],
+            "examples": [
+              "1080p"
+            ],
             "type": "string"
           },
           "seasons": {

@@ -1007,6 +1007,7 @@ func (f *fakeStore) CreateRequest(_ context.Context, input CreateRequestRecord) 
 		RequestedByUserID:    input.Requester.UserID,
 		RequestedByProfileID: input.Requester.ProfileID,
 		Source:               requestSource(input.Input.Source),
+		Quality:              input.Input.Quality,
 		CreatedAt:            input.Now,
 		UpdatedAt:            input.Now,
 	}

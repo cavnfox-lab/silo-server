@@ -11,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { RequestQualityChoice, type RequestQuality } from "@/components/RequestQualityChoice";
+import { useRequestQualityChoice } from "@/hooks/queries/useRequestQualityChoice";
 import { Switch } from "@/components/ui/switch";
 import { useCreateMediaRequest, useRequestMediaDetail } from "@/hooks/queries/useRequests";
 import {
@@ -61,6 +63,9 @@ export function RequestSeasonsDialog({
   const createRequest = useCreateMediaRequest();
   // null keeps the default pick, so it follows the detail as it loads.
   const [picked, setPicked] = useState<number[] | null>(null);
+  const qualityChoice = useRequestQualityChoice();
+  // Standard unless the viewer picks 4K.
+  const [quality, setQuality] = useState<RequestQuality>("1080p");
 
   const seasons = detail?.seasons ?? [];
   const requestable = detail?.request.requestable ?? false;
@@ -81,7 +86,10 @@ export function RequestSeasonsDialog({
   const upcoming = upcomingRequestSeasons(choices);
 
   const close = (next: boolean) => {
-    if (!next) setPicked(null);
+    if (!next) {
+      setPicked(null);
+      setQuality("1080p");
+    }
     onOpenChange(next);
   };
   const toggle = (season: number, on: boolean) =>
@@ -91,7 +99,11 @@ export function RequestSeasonsDialog({
   const submit = () => {
     if (!detail) return;
     createRequest.mutate(
-      { ...requestInputFromMediaResult(detail), ...(!serverChooses && { seasons: selected }) },
+      {
+        ...requestInputFromMediaResult(detail),
+        ...(!serverChooses && { seasons: selected }),
+        ...(qualityChoice && { quality }),
+      },
       { onSuccess: () => close(false) },
     );
   };
@@ -201,6 +213,10 @@ export function RequestSeasonsDialog({
             </div>
           </>
         )}
+
+        {detail && requestable && qualityChoice ? (
+          <RequestQualityChoice value={quality} onChange={setQuality} />
+        ) : null}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => close(false)}>

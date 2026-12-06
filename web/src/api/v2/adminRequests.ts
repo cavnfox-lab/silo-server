@@ -71,6 +71,7 @@ export async function putAdminRequestSettingsV2(
     global_auto_approval_enabled,
     force_dual_quality,
     watchlist_requests,
+    quality_choice,
   } = settings;
   let etag = "";
   const body = await v2("PUT /api/v2/admin/request-settings", {
@@ -83,6 +84,7 @@ export async function putAdminRequestSettingsV2(
       force_dual_quality,
       // Sent only when read: a server without the setting keeps its own.
       ...(watchlist_requests !== undefined && { watchlist_requests }),
+      ...(quality_choice !== undefined && { quality_choice }),
     },
     onResponse: (r) => {
       etag = r.headers.get("ETag") ?? "";

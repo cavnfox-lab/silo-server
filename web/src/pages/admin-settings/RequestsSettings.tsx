@@ -35,6 +35,8 @@ interface GeneralDraft {
   force_dual_quality: boolean;
   /** Absent from servers without watchlist requests; the control hides. */
   watchlist_requests: boolean | undefined;
+  /** Absent from servers without the quality choice; the control hides. */
+  quality_choice: boolean | undefined;
 }
 
 function generalDraft(settings: RequestSettings): GeneralDraft {
@@ -45,6 +47,7 @@ function generalDraft(settings: RequestSettings): GeneralDraft {
     window_days: String(settings.global_window_days),
     force_dual_quality: settings.force_dual_quality,
     watchlist_requests: settings.watchlist_requests,
+    quality_choice: settings.quality_choice,
   };
 }
 
@@ -162,6 +165,7 @@ function RequestsSettingsContent({ routing }: { routing: boolean }) {
         global_window_days: windowDays ?? base.global_window_days,
         force_dual_quality: draft.force_dual_quality,
         watchlist_requests: draft.watchlist_requests,
+        quality_choice: draft.quality_choice,
         updated_at: base.updated_at,
         etag: base.etag,
       });
@@ -316,6 +320,17 @@ function RequestsSettingsContent({ routing }: { routing: boolean }) {
                   onChange={(value) => editGeneral({ force_dual_quality: value === "true" })}
                   dirty={draft.force_dual_quality !== baseGeneral.force_dual_quality}
                 />
+                {draft.quality_choice !== undefined ? (
+                  <SettingField
+                    label={t("web.admin.settings.requests.general.qualityChoice")}
+                    type="toggle"
+                    description={t("web.admin.settings.requests.general.qualityChoiceDescription")}
+                    value={String(draft.quality_choice)}
+                    onChange={(value) => editGeneral({ quality_choice: value === "true" })}
+                    dirty={draft.quality_choice !== baseGeneral.quality_choice}
+                    disabled={draft.force_dual_quality}
+                  />
+                ) : null}
                 {generalConflict ? (
                   <div className="py-3.5">
                     <EditorConflict onReload={reloadGeneral} />

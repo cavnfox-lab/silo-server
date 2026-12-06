@@ -2412,7 +2412,12 @@ wildcards overwrite atomically; first-party clients never supply them automatica
 
 The v2 request settings add `watchlist_requests` (default on): whether a
 watchlist add of a title outside the library requests it. An update that omits
-it keeps the stored value; responses always carry it.
+it keeps the stored value; responses always carry it. The same holds for
+`quality_choice` (default off): requesters whose playback ceiling allows 4K
+pick one quality per request. `createRequest` takes an optional `quality`
+(`1080p` or `2160p`), and `GET /api/v2/requests/status` reports
+`quality_choice` for the viewer, so a client never reads the ceiling itself.
+Requests carry the stored `quality` when one was chosen.
 
 Settings and limits expose only their editable fields (plus the target account ID
 for limits), without volatile metadata. Integration reads include persisted public

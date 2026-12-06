@@ -333,12 +333,26 @@ func (s *Service) filterPageByCeiling(ctx context.Context, raw *tmdb.MediaPage, 
 	return &filtered, nil
 }
 
-// allowedQualities returns the qualities a request may receive: 1080p always,
-// plus 2160p when force-dual is on or the requester's entitlement ceiling allows 4K.
+// choseQuality reports whether the request is fulfilled in the one quality its
+// requester chose. force_dual_quality outranks a stored choice: its admin
+// text promises both copies for everyone, so while it is on a choice is
+// ignored (and none is offered or accepted). Requests without a stored choice,
+// every one made before the choice existed or while it was off, never match.
+func (r Request) choseQuality(settings Settings) bool {
+	return r.Quality != "" && !settings.ForceDualQuality
+}
+
 // allowedQualities returns the qualities the request should be fulfilled in.
+// A request with a stored choice gets exactly that quality, whatever the
+// requester's ceiling is now: the choice was checked when it was made and an
+// admin approved it. Any other request gets 1080p, plus 2160p when force-dual
+// is on or the requester's entitlement ceiling allows 4K.
 // resolved is false when the requester's entitlement could not be looked up,
 // so the answer is the HD-only fail-safe rather than the real policy.
 func (s *Service) allowedQualities(ctx context.Context, req Request, settings Settings) (qualities []Quality, resolved bool) {
+	if req.choseQuality(settings) {
+		return []Quality{req.Quality}, true
+	}
 	out := []Quality{Quality1080p}
 	ceiling, resolved := s.requesterCeiling(ctx, req.RequestedByUserID, req.RequestedByProfileID)
 	// QualityAllowed treats an empty ceiling as "no cap" (the "Any" preset), so a
@@ -785,6 +799,9 @@ func (s *Service) CreateRequest(ctx context.Context, viewer Viewer, input Create
 		return nil, err
 	}
 	if err := s.ensureCreateAllowedByCeiling(ctx, viewer, normalized); err != nil {
+		return nil, err
+	}
+	if normalized.Quality, err = s.resolveRequestQuality(ctx, viewer, normalized.Quality); err != nil {
 		return nil, err
 	}
 	tvdbLookupFailed := s.enrichExternalIDs(ctx, &normalized)
@@ -1353,11 +1370,61 @@ func (s *Service) GetFeatureStatus(ctx context.Context, viewer Viewer) (FeatureS
 		// The account's own permission is left to the caller, which reads
 		// it for the request capability anyway.
 		status.WatchlistRequests = settings.WatchlistRequests && viewer.UserID != 0 && s.watchlistAutoRequest(ctx, viewer)
+		if settings.qualityChoiceOn() && viewer.UserID != 0 {
+			// The server's answer, not the client's guess: the viewer's own
+			// ceiling decides whether 4K is on offer.
+			status.QualityChoice = s.viewerMay4K(ctx, viewer)
+		}
 		if status.ProfileRequestsBlocked, err = s.profileRequestsBlocked(ctx, viewer); err != nil {
 			return FeatureStatus{}, err
 		}
 	}
 	return status, nil
+}
+
+// qualityChoiceOn reports that requests are made for one chosen quality: the
+// choice setting is on and force_dual_quality, which asks for both copies for
+// everyone, is not.
+func (s Settings) qualityChoiceOn() bool {
+	return s.QualityChoice && !s.ForceDualQuality
+}
+
+// viewerMay4K reports whether the viewer's playback ceiling allows 4K. A
+// failed lookup answers false: 4K is never offered on a guess.
+func (s *Service) viewerMay4K(ctx context.Context, viewer Viewer) bool {
+	ceiling, resolved := s.requesterCeiling(ctx, viewer.UserID, viewer.ProfileID)
+	return resolved && access.QualityAllowed(access.PlaybackQuality4K, ceiling)
+}
+
+// resolveRequestQuality decides the quality stored on a new request. With the
+// choice off (or force_dual_quality on) no quality is stored and the request
+// follows today's rules, and a client that names one is refused rather than
+// ignored. With it on, a request always stores exactly one: the one asked for,
+// or 1080p when none was (watchlist adds, older clients). 2160p is refused,
+// never downgraded, unless the viewer's ceiling allows 4K.
+func (s *Service) resolveRequestQuality(ctx context.Context, viewer Viewer, asked Quality) (Quality, error) {
+	settings, err := s.store.GetSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !settings.qualityChoiceOn() {
+		if asked != "" {
+			return "", &ValidationError{FieldErrors: map[string]string{"quality": "Choosing a quality is not turned on for this server."}}
+		}
+		return "", nil
+	}
+	switch asked {
+	case "":
+		return Quality1080p, nil
+	case Quality1080p:
+		return Quality1080p, nil
+	case Quality2160p:
+		if !s.viewerMay4K(ctx, viewer) {
+			return "", &ValidationError{FieldErrors: map[string]string{"quality": "This account cannot request 4K."}}
+		}
+		return Quality2160p, nil
+	}
+	return "", &ValidationError{FieldErrors: map[string]string{"quality": "Quality must be 1080p or 2160p."}}
 }
 
 func (s *Service) ensureRequestsEnabled(ctx context.Context) error {
@@ -2375,7 +2442,9 @@ func (s *Service) submitClaimed(ctx context.Context, req Request, actor Viewer, 
 		}
 	}
 	allowed, resolved := s.allowedQualities(ctx, req, fc.settings)
-	if !fc.settings.ForceDualQuality {
+	if !fc.settings.ForceDualQuality && !req.choseQuality(fc.settings) {
+		// A chosen quality is never dropped here: if the server cannot make
+		// it, the request fails visibly instead of finishing with no copy.
 		allowed = filterUnconfiguredOptionalQualities(allowed, conns)
 	}
 	plan, done, err := s.planSubmission(ctx, req, actor, allowed, resolved && !s.skippedRouterConnection(ctx, fc, req.MediaType))
@@ -2411,7 +2480,7 @@ func (s *Service) submitRouted(ctx context.Context, req Request, actor Viewer, f
 		case routed && decision.Skip:
 			// A matching route skips the tier: no copy, even with force-dual.
 			return true
-		case !routed && q == Quality2160p && !fc.settings.ForceDualQuality:
+		case !routed && q == Quality2160p && !fc.settings.ForceDualQuality && !req.choseQuality(fc.settings):
 			// No route gives this title a 4K destination: it does not get a
 			// 4K copy, the same as when no 4K server is configured.
 			return true

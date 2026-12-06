@@ -58,6 +58,8 @@ type AdminRequestSettings struct {
 	// WatchlistRequests is optional on update so a client that predates it
 	// keeps the stored value; responses always carry it.
 	WatchlistRequests *bool `json:"watchlist_requests,omitempty" doc:"Adding a title that is not in the library to a watchlist also requests it; absent on update keeps the stored value" example:"true"`
+	// QualityChoice is optional on update for the same reason.
+	QualityChoice *bool `json:"quality_choice,omitempty" doc:"Let a requester whose playback ceiling allows 4K pick one quality (1080p or 2160p) per request instead of getting 1080p plus an automatic 4K copy; ignored while force_dual_quality is on; absent on update keeps the stored value" example:"false"`
 }
 type AdminRequestSettingsOutput struct {
 	ETag string `header:"ETag"`
@@ -330,7 +332,7 @@ func (reg *Registry) listAdminRequests(ctx context.Context, cursors *Cursors, in
 	return &MediaRequestCollectionOutput{Body: MediaRequestCollection{Collection: Paginated(items, next)}}, nil
 }
 func adminSettingsOf(s mediarequests.Settings) AdminRequestSettings {
-	watchlist := s.WatchlistRequests
+	watchlist, quality := s.WatchlistRequests, s.QualityChoice
 	return AdminRequestSettings{
 		RequestsEnabled:           s.RequestsEnabled,
 		GlobalMaxRequests:         s.GlobalMaxRequests,
@@ -338,6 +340,7 @@ func adminSettingsOf(s mediarequests.Settings) AdminRequestSettings {
 		GlobalAutoApprovalEnabled: s.GlobalAutoApprovalEnabled,
 		ForceDualQuality:          s.ForceDualQuality,
 		WatchlistRequests:         &watchlist,
+		QualityChoice:             &quality,
 	}
 }
 
@@ -347,7 +350,11 @@ func (b AdminRequestSettings) domain(current mediarequests.Settings) mediareques
 	if b.WatchlistRequests != nil {
 		watchlist = *b.WatchlistRequests
 	}
-	return mediarequests.Settings{RequestsEnabled: b.RequestsEnabled, GlobalMaxRequests: b.GlobalMaxRequests, GlobalWindowDays: b.GlobalWindowDays, GlobalAutoApprovalEnabled: b.GlobalAutoApprovalEnabled, ForceDualQuality: b.ForceDualQuality, WatchlistRequests: watchlist}
+	quality := current.QualityChoice
+	if b.QualityChoice != nil {
+		quality = *b.QualityChoice
+	}
+	return mediarequests.Settings{RequestsEnabled: b.RequestsEnabled, GlobalMaxRequests: b.GlobalMaxRequests, GlobalWindowDays: b.GlobalWindowDays, GlobalAutoApprovalEnabled: b.GlobalAutoApprovalEnabled, ForceDualQuality: b.ForceDualQuality, WatchlistRequests: watchlist, QualityChoice: quality}
 }
 func (reg *Registry) getAdminRequestSettings(ctx context.Context, _ *struct{}) (*AdminRequestSettingsOutput, error) {
 	s, p := reg.adminRequestService()

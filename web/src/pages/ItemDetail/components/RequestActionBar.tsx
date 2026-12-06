@@ -16,6 +16,8 @@ import {
 import type { MediaRequest, RequestMediaDetail } from "@/api/types";
 import { CancelRequestDialog } from "@/components/CancelRequestDialog";
 import { RequestDownloadProgress } from "@/components/RequestDownloadProgress";
+import { RequestMovieDialog } from "@/components/RequestMovieDialog";
+import { useRequestQualityChoice } from "@/hooks/queries/useRequestQualityChoice";
 import { RequestSeasonsDialog } from "@/components/RequestSeasonsDialog";
 import {
   useCancelMediaRequest,
@@ -84,6 +86,8 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
   const ownRequest = useOwnCancellableRequest(item);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [pickSeasons, setPickSeasons] = useState(false);
+  const [pickQuality, setPickQuality] = useState(false);
+  const qualityChoice = useRequestQualityChoice();
   // A series TMDB lists seasons for is requested season by season.
   const seasonPicker = item.media_type === "series" && (item.seasons?.length ?? 0) > 0;
 
@@ -110,7 +114,9 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
       pending: createRequest.isPending,
       onClick: seasonPicker
         ? () => setPickSeasons(true)
-        : () => createRequest.mutate(requestInputFromMediaResult(item)),
+        : qualityChoice
+          ? () => setPickQuality(true)
+          : () => createRequest.mutate(requestInputFromMediaResult(item)),
     };
   } else if (inLibrary) {
     primaryAction = libraryHref
@@ -227,6 +233,9 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
           onConfirm={() => cancelRequest.mutate(ownRequest.id)}
           isPending={cancelRequest.isPending}
         />
+      ) : null}
+      {!seasonPicker && qualityChoice ? (
+        <RequestMovieDialog open={pickQuality} onOpenChange={setPickQuality} item={item} />
       ) : null}
       {seasonPicker ? (
         <RequestSeasonsDialog

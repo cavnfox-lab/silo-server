@@ -1,5 +1,5 @@
 {
-  "revision": "e4c71a296c2a0ebb2a1bb4ac60ea47b3a1b10c7287b3f49195a62b79cbaebb4e",
+  "revision": "dd0a1cf848d942f545b9d1848ac053099a2a22e1ca26c4abdda99bed6f47da8f",
   "state": "available",
   "allowed": true,
   "requests_enabled": true,
@@ -10,6 +10,7 @@
   "download_progress_supported": true,
   "watchlist_titles_supported": false,
   "watchlist_requests": false,
+  "quality_choice": false,
   "discover_rows_supported": true,
   "remove_failed_supported": true
 }

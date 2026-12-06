@@ -227,6 +227,7 @@ type MediaRequest struct {
 	Outcome              string                  `json:"outcome" doc:"active, declined, cancelled, failed" example:"active"`                                                                                                                                                    //nolint:misspell // the store's spelling
 	State                string                  `json:"state" doc:"The one state to show a user: pending, approved, processing, partially_available (some requested seasons are in the library), available (in the library), declined, cancelled or failed" example:"pending"` //nolint:misspell // the store's spelling
 	Seasons              []int                   `json:"seasons" doc:"Series: the requested season numbers; empty means the whole series (requests made through v1 or before season requests)"`
+	Quality              string                  `json:"quality,omitempty" doc:"The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it" example:"1080p"`
 	SeasonProgress       []RequestSeasonProgress `json:"season_progress" doc:"Series season requests: each requested season's episodes, once the series is in the library; empty otherwise"`
 	OutcomeReason        string                  `json:"outcome_reason,omitempty" doc:"Why the request was declined or withdrawn, when a reason was given"`
 	Source               string                  `json:"source" doc:"What created the request: direct (the Request button or an API create) or watchlist (adding a title that is not in the library to a watchlist); more values may be added" example:"direct"`
@@ -269,6 +270,7 @@ type MediaRequestCreate struct {
 	PosterPath   string `json:"poster_path,omitempty" doc:"TMDB image path"`
 	BackdropPath string `json:"backdrop_path,omitempty" doc:"TMDB image path"`
 	Seasons      []int  `json:"seasons,omitempty" maxItems:"200" doc:"Series only: the season numbers to request, starting at 1 (a season below 1 is refused). Omitted: every aired season not yet complete in the library" example:"[2,3]"`
+	Quality      string `json:"quality,omitempty" enum:"1080p,2160p" doc:"The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)" example:"1080p"`
 }
 
 // MediaRequestCreateInput is the createRequest request.
@@ -529,6 +531,7 @@ func (reg *Registry) createRequest(ctx context.Context, in *MediaRequestCreateIn
 		PosterPath:   in.Body.PosterPath,
 		BackdropPath: in.Body.BackdropPath,
 		Seasons:      in.Body.Seasons,
+		Quality:      mediarequests.Quality(in.Body.Quality),
 	})
 	if err != nil {
 		return nil, requestProblem(err)
@@ -853,6 +856,7 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		SeasonProgress:   requestSeasonProgressOf(r.SeasonProgress),
 		OutcomeReason:    r.OutcomeReason,
 		Source:           string(requestSourceOf(r.Source)),
+		Quality:          string(r.Quality),
 		IsAnime:          r.IsAnime,
 		Targets:          make([]RequestTarget, 0, len(r.Targets)),
 		LibraryContentID: r.LibraryContentID,

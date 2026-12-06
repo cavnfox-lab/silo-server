@@ -2163,6 +2163,11 @@ export interface CreateMediaRequestInput {
   backdrop_path?: string;
   /** Series only: the seasons to request. Omitted: every aired season not yet in the library. */
   seasons?: number[];
+  /**
+   * The one quality to request. Send it only while the request status reports
+   * quality_choice for the viewer; omitted, the server decides.
+   */
+  quality?: "1080p" | "2160p";
 }
 
 /** The download server details (integration_*, instance_name, route_name, external_*, last_error) reach admins only. */
@@ -2252,6 +2257,12 @@ export interface RequestSettings {
    * value is kept.
    */
   watchlist_requests?: boolean;
+  /**
+   * Requesters whose playback ceiling allows 4K pick one quality per request.
+   * Absent from servers that predate it; left out of an update, the stored
+   * value is kept.
+   */
+  quality_choice?: boolean;
   updated_at: string;
 }
 

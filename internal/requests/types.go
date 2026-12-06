@@ -208,8 +208,12 @@ type Settings struct {
 	// WatchlistRequests lets adding a title that is not in the library to a
 	// watchlist request it too. v2 only; the frozen v1 shape does not carry
 	// it, and a v1 settings write keeps the stored value.
-	WatchlistRequests bool      `json:"-"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	WatchlistRequests bool `json:"-"`
+	// QualityChoice lets a requester whose playback ceiling allows 4K pick
+	// one quality (1080p or 2160p) per request. Off keeps HD plus an
+	// automatic 4K copy. v2 only, like WatchlistRequests.
+	QualityChoice bool      `json:"-"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type FeatureStatus struct {
@@ -231,6 +235,10 @@ type FeatureStatus struct {
 	// viewer's profile from requests, which also takes the watchlist's
 	// titles outside the library away from it (v2 only).
 	ProfileRequestsBlocked bool `json:"-"`
+	// QualityChoice reports that the viewer picks one quality when
+	// requesting: the server setting is on, force_dual_quality is off, and
+	// the viewer's playback ceiling allows 4K (v2 only).
+	QualityChoice bool `json:"-"`
 }
 
 type UserLimit struct {
@@ -277,7 +285,11 @@ type Request struct {
 	// reason was given. v2 only; the frozen v1 shape does not carry it.
 	OutcomeReason string `json:"-"`
 	// Source is what created the request. v2 only.
-	Source           Source     `json:"-"`
+	Source Source `json:"-"`
+	// Quality is the one quality the requester chose; empty on requests made
+	// without a choice, which follow the requester's ceiling and
+	// force_dual_quality. v2 only.
+	Quality          Quality    `json:"-"`
 	IntegrationKind  string     `json:"integration_kind,omitempty"`
 	IsAnime          bool       `json:"is_anime"`
 	Targets          []Target   `json:"targets,omitempty"`
@@ -536,6 +548,10 @@ type CreateRequestInput struct {
 	// Source records what created the request; empty means SourceDirect.
 	// Set by the watchlist path, never read from a client body.
 	Source Source `json:"-"`
+	// Quality is the requester's choice of one quality; empty means no
+	// choice. v2 only. Refused unless the server's quality choice is on and
+	// the viewer's playback ceiling allows it.
+	Quality Quality `json:"-"`
 }
 
 // RequestPageKey identifies the last emitted request in descending creation order.

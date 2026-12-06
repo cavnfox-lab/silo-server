@@ -218,6 +218,37 @@ servers of a kind, or an Everything else with overrides, a 4K server, an HD
 server other than the media type's one Radarr or Sonarr, or no 4K server while
 one marked 4K exists) and everyone else on Standard.
 
+## Quality choice
+
+By default a request is fulfilled in 1080p, plus 2160p when the requester's
+playback ceiling allows 4K or `force_dual_quality` is on. The admin setting
+`quality_choice` (default off, next to `force_dual_quality`) changes that to one
+quality per request, chosen by the requester.
+
+- `media_requests.quality` stores the choice (`1080p` or `2160p`). NULL means no
+  choice: every row from before the column, and every request made while the
+  setting was off. Those keep today's rules, so turning the setting on or off
+  changes nothing in flight.
+- `allowedQualities` returns exactly the stored quality, so approval, retries,
+  the reconciler and `planSubmission` all resolve the same single target. The
+  stored choice outlives a later change of the requester's ceiling: it was
+  checked at create time and an admin approved it. A chosen quality is exempt
+  from the "no 4K server configured" and "no route gives 4K" drops that trim
+  an automatic 4K copy, so a quality the servers cannot make fails visibly
+  instead of finishing with no copy. A routing rule that skips the chosen tier
+  still sends nothing, as for any skipped tier.
+- With the setting on, `createRequest` stores 1080p when the client sends no
+  quality (older clients, watchlist adds, requesters without 4K). A 2160p choice
+  for a requester whose ceiling does not allow 4K, or one made while the ceiling
+  cannot be resolved, is refused with a `quality` field error; it is never
+  downgraded. A quality sent while the setting is off, or while
+  `force_dual_quality` is on, is refused too.
+- `force_dual_quality` keeps its meaning: both copies for everyone. While it is
+  on the choice is neither offered (`quality_choice` in `getRequestStatus` is
+  false), accepted nor applied to a stored request, so no choice is stored.
+- `getRequestStatus.quality_choice` is the server's answer for the viewer:
+  setting on, force-dual off, and the viewer's playback ceiling allows 4K.
+
 ## Transitions are guarded
 
 Every status or outcome write made by an admin, a user, or the reconcile pass

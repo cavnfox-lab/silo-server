@@ -26123,6 +26123,11 @@ export interface components {
       global_max_requests: number;
       /** Format: int64 */
       global_window_days: number;
+      /**
+       * @description Let a requester whose playback ceiling allows 4K pick one quality (1080p or 2160p) per request instead of getting 1080p plus an automatic 4K copy; ignored while force_dual_quality is on; absent on update keeps the stored value
+       * @example false
+       */
+      quality_choice?: boolean;
       requests_enabled: boolean;
       /**
        * @description Adding a title that is not in the library to a watchlist also requests it; absent on update keeps the stored value
@@ -33055,6 +33060,8 @@ export interface components {
       follow_supported: boolean;
       /** @description Whether a series already in the library can be requested for the seasons it is missing. False while a download server that takes series uses a request plugin that cannot fetch individual seasons, so such a series stays already_available. */
       missing_seasons_requestable: boolean;
+      /** @description Whether this viewer picks one quality (1080p or 2160p) when requesting: the server lets requesters choose, force_dual_quality is off, and the viewer's playback ceiling allows 4K. When false, send no quality; the server decides as it always has. A client does not infer this from the playback ceiling. */
+      quality_choice: boolean;
       rating_restrictions_enforced: boolean;
       /** @description Whether removeFailedRequest is available: a requester can delete their own failed request that delivered nothing. */
       remove_failed_supported: boolean;
@@ -35457,6 +35464,11 @@ export interface components {
       /** @example tmdb */
       provider: string;
       /**
+       * @description The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it
+       * @example 1080p
+       */
+      quality?: string;
+      /**
        * @description Opaque identifier
        * @example p-owner
        */
@@ -35531,6 +35543,12 @@ export interface components {
       overview?: string;
       /** @description TMDB image path */
       poster_path?: string;
+      /**
+       * @description The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)
+       * @example 1080p
+       * @enum {string}
+       */
+      quality?: "1080p" | "2160p";
       /**
        * @description Series only: the season numbers to request, starting at 1 (a season below 1 is refused). Omitted: every aired season not yet complete in the library
        * @example [
