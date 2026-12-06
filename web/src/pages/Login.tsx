@@ -27,6 +27,7 @@ import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthLanguagePicker } from "@/components/auth/AuthLanguagePicker";
 import { sanitizeAuthRedirect } from "@/lib/authRedirect";
 import { formatDeviceCode, spokenDeviceCode } from "@/lib/deviceCode";
+import { detectFormFactor } from "@/player/form-factor";
 import {
   clearSignedOut,
   leaveForProvider,
@@ -44,6 +45,8 @@ import { hasArabicScript } from "@/lib/direction";
 type DeviceLoginSession = V2Result<"POST /api/v2/auth/device/start">;
 // The phone sign-in status line: a catalog message, or an error's own text.
 type DeviceStatus = { key: MessageKey } | { text: string };
+
+const isTv = detectFormFactor() === "tv";
 
 function detectPlatform() {
   const ua = navigator.userAgent;
@@ -627,7 +630,8 @@ export default function Login() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   autoComplete="username"
-                  autoFocus
+                  // A TV opens its on-screen keyboard over the page on focus.
+                  autoFocus={!isTv}
                   required
                 />
               </div>
