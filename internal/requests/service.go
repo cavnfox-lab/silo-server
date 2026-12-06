@@ -727,9 +727,11 @@ func (s *Service) GetDetail(ctx context.Context, viewer Viewer, mediaType MediaT
 	}
 	primaryState := requestStateFor(viewer, policy, available, primaryRequests[raw.ID])
 	primaryState.Following = primaryRequests[raw.ID] != nil && primaryFollowing[raw.ID]
-	if primaryState.Download, primaryState.Wording, err = s.activeRequestDownload(ctx, primaryRequests[raw.ID]); err != nil {
+	live, err := s.activeRequestLiveStatus(ctx, primaryRequests[raw.ID])
+	if err != nil {
 		return nil, err
 	}
+	primaryState.Download, primaryState.Wording = live.Download, live.Wording
 
 	detail := &MediaDetail{
 		MediaType:           mediaType,
@@ -798,7 +800,8 @@ func (s *Service) CreateRequest(ctx context.Context, viewer Viewer, input Create
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("request service is not configured")
 	}
-	if err := s.ensureRequestsEnabled(ctx); err != nil {
+	settings, err := s.enabledSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.ensureViewerRequestsAllowed(ctx, viewer); err != nil {
@@ -811,7 +814,7 @@ func (s *Service) CreateRequest(ctx context.Context, viewer Viewer, input Create
 	if err := s.ensureCreateAllowedByCeiling(ctx, viewer, normalized); err != nil {
 		return nil, err
 	}
-	if normalized.Quality, err = s.resolveRequestQuality(ctx, viewer, normalized.Quality); err != nil {
+	if normalized.Quality, err = s.resolveRequestQuality(ctx, viewer, settings, normalized.Quality); err != nil {
 		return nil, err
 	}
 	tvdbLookupFailed := s.enrichExternalIDs(ctx, &normalized)
@@ -1411,12 +1414,9 @@ func (s *Service) viewerMay4K(ctx context.Context, viewer Viewer) bool {
 // follows today's rules, and a client that names one is refused rather than
 // ignored. With it on, a request always stores exactly one: the one asked for,
 // or 1080p when none was (watchlist adds, older clients). 2160p is refused,
-// never downgraded, unless the viewer's ceiling allows 4K.
-func (s *Service) resolveRequestQuality(ctx context.Context, viewer Viewer, asked Quality) (Quality, error) {
-	settings, err := s.store.GetSettings(ctx)
-	if err != nil {
-		return "", err
-	}
+// never downgraded, unless the viewer's ceiling allows 4K. settings are the
+// ones the create already loaded to check requests are on.
+func (s *Service) resolveRequestQuality(ctx context.Context, viewer Viewer, settings Settings, asked Quality) (Quality, error) {
 	if !settings.qualityChoiceOn() {
 		if asked != "" {
 			return "", &ValidationError{FieldErrors: map[string]string{"quality": "Choosing a quality is not turned on for this server."}}
@@ -1438,14 +1438,21 @@ func (s *Service) resolveRequestQuality(ctx context.Context, viewer Viewer, aske
 }
 
 func (s *Service) ensureRequestsEnabled(ctx context.Context) error {
+	_, err := s.enabledSettings(ctx)
+	return err
+}
+
+// enabledSettings loads the request settings and answers ErrRequestsDisabled
+// when requests are off, for a caller that needs the settings as well.
+func (s *Service) enabledSettings(ctx context.Context) (Settings, error) {
 	settings, err := s.store.GetSettings(ctx)
 	if err != nil {
-		return err
+		return Settings{}, err
 	}
 	if !settings.RequestsEnabled {
-		return ErrRequestsDisabled
+		return Settings{}, ErrRequestsDisabled
 	}
-	return nil
+	return settings, nil
 }
 
 // ensureViewerRequestsAllowed enforces the viewer's resolved requests gate:

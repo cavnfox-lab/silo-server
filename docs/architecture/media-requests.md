@@ -586,7 +586,7 @@ season is complete.
 A second task, `refresh_request_downloads`, runs every minute between reconcile
 passes (see [Download progress](#download-progress)). It asks only about
 targets in `downloading` that already have download progress, and targets that
-became `queued` in the last 30 minutes (just sent, or sent again), and only
+were sent as `queued` in the last 30 minutes (just sent, or sent again), and only
 when their plugin declares `reports_download_progress`; it applies what the plugin answers
 through the same code as reconcile: status transitions and download progress.
 It submits nothing, checks no library presence and sends no notification; those
@@ -594,7 +594,12 @@ stay with the reconcile pass. A `queued` target older than 30 minutes stays on
 the five-minute cadence on purpose: a requested but unreleased movie can sit
 `queued` for months, and polling it every minute would multiply calls to the
 download server for nothing. The 30-minute window is measured from the target's
-`updated_at`, which dates its last status change. A scheduled run is skipped,
+`queued_at`, which dates when it was sent as `queued`: it is set when the target
+is created (a retry replaces a failed target with a new one, so it restarts the
+window) and no other write moves it. It is not `updated_at`, which dates the
+target's last status change. A target with no `queued_at` (every target from
+before the column) counts as not recent. `queued_at` has no index: the pass
+filters by status and the table is small. A scheduled run is skipped,
 without a task history entry, while no downloading target has progress and no
 target has been queued for under 30 minutes.
 

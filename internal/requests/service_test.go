@@ -1045,8 +1045,8 @@ func (f *fakeStore) ListLibraryWaitCandidates(context.Context, int) ([]*Request,
 }
 
 // ListDownloadingRequests mirrors the repository: active requests with a
-// downloading target that has progress, or a queued target updated after
-// queuedSince, by the one asked about longest ago, then id. A seeded target
+// downloading target that has progress, or a queued target sent (QueuedAt)
+// after queuedSince, by the one asked about longest ago, then id. A seeded target
 // that was never asked about counts as asked when its progress was reported,
 // and a queued one without progress as asked at the beginning of time.
 func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int, queuedSince time.Time) ([]*Request, error) {
@@ -1064,7 +1064,7 @@ func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int, queued
 		}
 		var checked *time.Time
 		for _, t := range targets {
-			recentQueued := t.Status == StatusQueued && t.UpdatedAt.After(queuedSince)
+			recentQueued := t.Status == StatusQueued && t.QueuedAt.After(queuedSince)
 			if !recentQueued && (t.Status != StatusDownloading || t.Download == nil) {
 				continue
 			}
@@ -1810,8 +1810,9 @@ func (f *fakeStore) UpdateTargetDownload(_ context.Context, targetID int64, prog
 }
 
 // MarkTargetDownloadChecked mirrors the repository: it stamps a queued or
-// downloading target as asked about now, leaving the
-// progress alone, and records the stamp in downloadChecks.
+// downloading target as asked about now, with progress or not, leaving the
+// progress alone, and records the stamp in downloadChecks. Any other target
+// is not written.
 func (f *fakeStore) MarkTargetDownloadChecked(_ context.Context, targetID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1905,6 +1906,11 @@ func (f *fakeStore) RecordSubmission(_ context.Context, id string, leaseUntil ti
 		f.targetSeq++
 		t.ID = f.targetSeq
 		t.RequestID = id
+		if t.Status == StatusQueued && t.QueuedAt.IsZero() {
+			// The repository stamps a target sent as queued; CreateTarget
+			// here stays a seeding helper that leaves it as given.
+			t.QueuedAt = time.Now().UTC()
+		}
 		f.targets[id] = append(f.targets[id], t)
 		updated, err := f.updateTargetLocked(t.ID, t.Status, t.ExternalID, t.ExternalStatus, t.LastError)
 		if err != nil {

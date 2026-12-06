@@ -68,6 +68,12 @@ type Target struct {
 	LastError       string    `json:"last_error,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+	// QueuedAt is when the target was sent to its plugin as queued (first
+	// sent, or sent again by a retry); the zero time when it never was. Unlike
+	// UpdatedAt, which dates the last status change, it dates the send, so the
+	// download refresh pass can tell a target sent moments ago from one that
+	// has sat queued for months.
+	QueuedAt time.Time `json:"-"`
 	// RouteID and RouteName record which routing rule sent the target (v2
 	// only); empty when the plugin routed it.
 	RouteID   string `json:"-"`

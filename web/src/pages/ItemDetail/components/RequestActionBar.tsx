@@ -35,8 +35,9 @@ import {
   canCancelOwnRequest,
   formatRequestDisplayState,
   formatRequestReason,
-  requestButtonWording,
+  ownRequestHref,
   requestDisplayState,
+  requestDisplayWording,
   requestInputFromMediaResult,
   type RequestDisplayState,
 } from "@/lib/mediaRequests";
@@ -95,7 +96,7 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
   const state = requestDisplayState(item.request.status, undefined, item.request.state);
   const inLibrary =
     item.availability === "available" || state === "available" || Boolean(item.library_content_id);
-  const wording = requestButtonWording(item.request);
+  const wording = requestDisplayWording(item.request);
   const following = item.request.following === true;
   // Someone else's open request: the viewer can ask to hear when it lands
   // instead of requesting the title again.
@@ -138,11 +139,7 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
       icon: STATE_ICONS[state],
       ...(item.request.requested_by_viewer
         ? {
-            href:
-              "/requests?tab=yours" +
-              (item.request.request_id
-                ? `&request=${encodeURIComponent(item.request.request_id)}`
-                : ""),
+            href: ownRequestHref(item.request.request_id),
           }
         : { disabled: true }),
     };
@@ -236,7 +233,7 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
       ) : null}
       {wording?.detail && !inLibrary ? (
         <p className="text-muted-foreground mt-2.5 text-xs">{wording.detail}</p>
-      ) : item.request.download ? (
+      ) : item.request.download && !wording ? (
         <RequestDownloadProgress download={item.request.download} className="mt-3 max-w-xs" />
       ) : null}
       {ownRequest ? (

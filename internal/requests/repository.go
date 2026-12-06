@@ -466,7 +466,7 @@ func (r *Repository) ListReconciliationCandidates(ctx context.Context, limit int
 }
 
 // ListDownloadingRequests returns active requests with a downloading target
-// that has download progress, or a queued target that became queued after
+// that has download progress, or a queued target sent (queued_at) after
 // queuedSince (just sent, so its download may be about to start), the one
 // asked about longest ago first: a request is as due as its most overdue such
 // target. A target counts as asked whether or not its server answered, so one
@@ -486,7 +486,7 @@ func (r *Repository) ListDownloadingRequests(ctx context.Context, limit int, que
 			SELECT request_id, min(coalesce(download_checked_at, '-infinity'::timestamptz)) AS checked_at
 			FROM media_request_targets
 			WHERE (status = 'downloading' AND download_phase IS NOT NULL)
-			   OR (status = 'queued' AND updated_at > $2)
+			   OR (status = 'queued' AND queued_at > $2)
 			GROUP BY request_id
 		) downloading ON downloading.request_id = media_requests.id
 		WHERE outcome = 'active'

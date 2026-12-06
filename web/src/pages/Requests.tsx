@@ -27,6 +27,7 @@ import {
 } from "@/hooks/queries/useRequests";
 import { useProfileRequestsAllowed } from "@/hooks/useCanRequest";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { motionScrollBehavior } from "@/hooks/usePrefersReducedMotion";
 import { useWatchlistTitleToggle } from "@/hooks/useWatchlistTitleToggle";
 import { useUICustomization } from "@/hooks/useUICustomization";
 import { formatRelativeTime } from "@/lib/date";
@@ -42,6 +43,7 @@ import {
   requestDiscoverSectionHref,
   requestDisplayState,
   requestDisplayWording,
+  requestShowsDownloadPhase,
   requestSearchHref,
   tmdbImageURL,
   type RequestDisplayState,
@@ -324,6 +326,10 @@ function YoursTab({
   onBrowse?: () => void;
 }) {
   const t = useT();
+  // /requests?tab=yours&request=<id> (the title page's request button) opens at
+  // that request.
+  const [searchParams] = useSearchParams();
+  const highlightedID = searchParams.get("request");
   const cancelRequest = useCancelMediaRequest();
   const [cancelTarget, setCancelTarget] = useState<MediaRequest | null>(null);
   const cancellingID = cancelRequest.isPending ? cancelRequest.variables : undefined;
@@ -385,6 +391,7 @@ function YoursTab({
                   <RequestRow
                     key={request.id}
                     request={request}
+                    highlighted={request.id === highlightedID}
                     linkTitle={onBrowse !== undefined}
                     // Every request on this tab is the account's own.
                     onCancel={
@@ -451,6 +458,7 @@ function RequestRow({
   isCancelling,
   onRemove,
   isRemoving,
+  highlighted,
 }: {
   request: MediaRequest;
   /** Links the poster and title to the title's page. */
@@ -461,15 +469,15 @@ function RequestRow({
   /** Offered only on a failed request that delivered nothing. */
   onRemove?: () => void;
   isRemoving: boolean;
+  /** The request the page was opened at: scrolled to and outlined. */
+  highlighted: boolean;
 }) {
   const t = useT();
-  // /requests?tab=yours&request=<id> (the title page's request button) scrolls to
-  // and outlines that request.
-  const [searchParams] = useSearchParams();
-  const highlighted = searchParams.get("request") === request.id;
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (highlighted) rowRef.current?.scrollIntoView({ block: "center" });
+    if (highlighted) {
+      rowRef.current?.scrollIntoView({ block: "center", behavior: motionScrollBehavior() });
+    }
   }, [highlighted]);
   const state = requestDisplayState(request.status, request.outcome, request.state);
   const wording = requestDisplayWording(request);
@@ -546,7 +554,7 @@ function RequestRow({
               {wording.detail}
             </p>
           ) : null}
-          {request.download ? (
+          {request.download && requestShowsDownloadPhase(request) ? (
             <RequestDownloadProgress
               download={request.download}
               className="w-64 max-w-full py-0.5"

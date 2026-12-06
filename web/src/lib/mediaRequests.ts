@@ -6,7 +6,6 @@ import type {
   RequestMediaResult,
   RequestMediaSeason,
   RequestSeasonProgress,
-  RequestState,
   RequestWording,
   RequestMediaType,
   RequestSearchMediaType,
@@ -84,7 +83,8 @@ export function requestDisplayState(
 
 /**
  * The router plugin's own words to show in place of the generic Processing
- * label, or undefined to show Silo's. Only a processing request has them (a
+ * label, or undefined to show Silo's. The title page's request button uses it
+ * too, with the viewer's request state (no outcome). Only a processing request has them (a
  * finished, declined or failed one keeps Silo's words), and live download
  * progress wins while bytes are moving: a download in the downloading phase,
  * or in a phase this client does not know, shows its percentage and time left
@@ -92,7 +92,7 @@ export function requestDisplayState(
  * render it as plain text and do not translate it.
  */
 export function requestDisplayWording(
-  request: Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">,
+  request: Partial<Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">>,
 ): RequestWording | undefined {
   const wording = request.wording;
   if (!wording?.label) return undefined;
@@ -107,17 +107,14 @@ export function requestDisplayWording(
 }
 
 /**
- * What the title page's primary button says while the viewer's request
- * processes: the plugin's label when it sent one and no bytes are moving,
- * otherwise the generic state name. The detail is the small line under it.
+ * Whether Silo's own download-phase line ("Waiting to download") shows under a
+ * request. It does not while the plugin's label is shown, since the label and
+ * its detail already say it; live progress (no wording) and no wording keep it.
  */
-export function requestButtonWording(
-  request: Pick<RequestState, "status" | "state" | "wording" | "download">,
-): { label: string; detail?: string } | undefined {
-  const wording = request.status
-    ? requestDisplayWording({ ...request, status: request.status, outcome: "active" })
-    : undefined;
-  return wording ? { label: wording.label, detail: wording.detail || undefined } : undefined;
+export function requestShowsDownloadPhase(
+  request: Partial<Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">>,
+): boolean {
+  return requestDisplayWording(request) === undefined;
 }
 
 export function formatRequestDisplayState(state: RequestDisplayState): string {
@@ -182,6 +179,14 @@ export function canRemoveOwnRequest(request: Pick<MediaRequest, "outcome" | "tar
  */
 export function requestDetailHref(mediaType: RequestMediaType, tmdbID: number): string {
   return `/title/${mediaType}/${tmdbID}`;
+}
+
+/**
+ * The viewer's own requests, scrolled to and outlined at one request when its
+ * id is known (the title page's request button links here).
+ */
+export function ownRequestHref(requestID?: string): string {
+  return "/requests?tab=yours" + (requestID ? `&request=${encodeURIComponent(requestID)}` : "");
 }
 
 /** The media type a title URL names, or undefined for any other segment. */

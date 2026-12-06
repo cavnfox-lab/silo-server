@@ -171,7 +171,7 @@ function PrimaryActionButton({ action }: { action: ActionBarPrimaryAction }) {
 
   if (action.href && !action.pending) {
     return (
-      <Button asChild variant={variant} className={`${className} cursor-pointer shadow-md`}>
+      <Button asChild variant={variant} className={className}>
         <ViewTransitionLink to={action.href}>{content}</ViewTransitionLink>
       </Button>
     );

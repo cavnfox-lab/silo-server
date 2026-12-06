@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MediaRequest } from "@/api/types";
-import { requestButtonWording, requestDisplayWording } from "./mediaRequests";
+import { ownRequestHref, requestDisplayWording, requestShowsDownloadPhase } from "./mediaRequests";
 
 const wording = { label: "Searching", detail: "Looking for a release" };
 const base: Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download"> = {
@@ -53,22 +53,42 @@ describe("requestDisplayWording", () => {
   });
 });
 
-describe("requestButtonWording", () => {
+describe("requestShowsDownloadPhase", () => {
+  it("hides the phase line while the plugin's label shows", () => {
+    expect(requestShowsDownloadPhase({ ...base, download: download("queued") })).toBe(false);
+    expect(requestShowsDownloadPhase(base)).toBe(false);
+  });
+
+  it("keeps it when live progress wins", () => {
+    expect(requestShowsDownloadPhase({ ...base, download: download("downloading") })).toBe(true);
+  });
+
+  it("keeps it with no wording", () => {
+    expect(
+      requestShowsDownloadPhase({ ...base, wording: undefined, download: download("queued") }),
+    ).toBe(true);
+  });
+});
+
+describe("requestDisplayWording for the viewer's request state", () => {
   const state = { status: "queued" as const, state: "processing" as const, wording };
 
-  it("gives the label and detail while the request processes", () => {
-    expect(requestButtonWording(state)).toEqual({
-      label: "Searching",
-      detail: "Looking for a release",
-    });
-    expect(requestButtonWording({ ...state, wording: { label: "Searching", detail: "" } })).toEqual(
-      { label: "Searching", detail: undefined },
-    );
+  it("gives the label and detail while the request processes, with no outcome", () => {
+    expect(requestDisplayWording(state)).toEqual(wording);
   });
 
   it("leaves the generic label when bytes move or there is no wording", () => {
-    expect(requestButtonWording({ ...state, download: download("downloading") })).toBeUndefined();
-    expect(requestButtonWording({ ...state, wording: undefined })).toBeUndefined();
-    expect(requestButtonWording({ ...state, state: "pending", status: "pending" })).toBeUndefined();
+    expect(requestDisplayWording({ ...state, download: download("downloading") })).toBeUndefined();
+    expect(requestDisplayWording({ ...state, wording: undefined })).toBeUndefined();
+    expect(
+      requestDisplayWording({ ...state, state: "pending", status: "pending" }),
+    ).toBeUndefined();
+  });
+});
+
+describe("ownRequestHref", () => {
+  it("opens the yours tab, at one request when its id is known", () => {
+    expect(ownRequestHref()).toBe("/requests?tab=yours");
+    expect(ownRequestHref("a b")).toBe("/requests?tab=yours&request=a%20b");
   });
 });

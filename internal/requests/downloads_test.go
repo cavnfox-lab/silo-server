@@ -143,7 +143,7 @@ func seedQueuedTarget(t *testing.T, store *fakeStore, service *Service, requestI
 	seedDownloadTarget(t, store, requestID, connection, Quality1080p, StatusQueued, nil)
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.targets[requestID][0].UpdatedAt = service.now().Add(-age)
+	store.targets[requestID][0].QueuedAt = service.now().Add(-age)
 	return store.targets[requestID][0]
 }
 
