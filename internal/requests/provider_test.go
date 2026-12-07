@@ -13,10 +13,15 @@ type fakeRouterClient struct {
 	statuses       []*pluginv1.TargetStatus
 	optionsByField map[string]*pluginv1.ConfigOptionList
 	validateResp   *pluginv1.ValidateResponse
+	// fulfilled, when set, replaces Fulfill's one canned target.
+	fulfilled []*pluginv1.FulfillmentTarget
 }
 
 func (f *fakeRouterClient) Fulfill(_ context.Context, req *pluginv1.FulfillRequest) (*pluginv1.FulfillResponse, error) {
 	f.lastReq = req
+	if f.fulfilled != nil {
+		return &pluginv1.FulfillResponse{Targets: f.fulfilled}, nil
+	}
 	return &pluginv1.FulfillResponse{Targets: []*pluginv1.FulfillmentTarget{
 		{Quality: "1080p", ConnectionId: "c1", ExternalId: "7", Status: "queued"},
 	}}, nil

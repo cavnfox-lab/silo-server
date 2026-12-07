@@ -39,12 +39,15 @@ export type RequestStatusBadgeProps = SharedProps & {
   state: RequestDisplayState;
   /** Leads the label with a count, as in a per-status summary. */
   count?: number;
+  /** Shown instead of the state's own label: a router plugin's wording, as plain text. */
+  label?: string;
 };
 
 /** The single badge the request pages use for a request's state. */
 export function RequestStatusBadge({
   state,
   count,
+  label,
   overlay = false,
   className,
   ...props
@@ -60,7 +63,7 @@ export function RequestStatusBadge({
       {...props}
     >
       {count !== undefined ? <span className="tabular-nums">{numberText(count)}</span> : null}
-      <span className="truncate">{formatRequestDisplayState(state)}</span>
+      <span className="truncate">{label ?? formatRequestDisplayState(state)}</span>
     </Badge>
   );
 }

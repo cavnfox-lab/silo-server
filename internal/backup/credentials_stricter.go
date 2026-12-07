@@ -262,6 +262,7 @@ var restoredFlagColumns = map[string]string{
 	"request_routing.id":                                      whyKey,
 	"request_settings.force_dual_quality":                     "what a request asks for, not whether one may be made",
 	"request_settings.id":                                     whyKey,
+	"request_settings.quality_choice":                         "what a request asks for, not whether one may be made",
 	"issue_settings.id":                                       whyKey,
 	"issue_tracker_connections.last_check_ok":                 "the last connection test's result",
 	"issue_tracker_connections.relays_messages":               "what the tracker's plugin last declared",

@@ -857,6 +857,8 @@ type fakeStore struct {
 	// externalStatusWrites records the targets UpdateTargetExternalStatus
 	// wrote.
 	externalStatusWrites []int64
+	// wordingWrites records the targets UpdateTargetWording changed.
+	wordingWrites []int64
 
 	listIntegrationsCalls int
 	getSettingsCalls      int
@@ -1007,6 +1009,7 @@ func (f *fakeStore) CreateRequest(_ context.Context, input CreateRequestRecord) 
 		RequestedByUserID:    input.Requester.UserID,
 		RequestedByProfileID: input.Requester.ProfileID,
 		Source:               requestSource(input.Input.Source),
+		Quality:              input.Input.Quality,
 		CreatedAt:            input.Now,
 		UpdatedAt:            input.Now,
 	}
@@ -1042,10 +1045,11 @@ func (f *fakeStore) ListLibraryWaitCandidates(context.Context, int) ([]*Request,
 }
 
 // ListDownloadingRequests mirrors the repository: active requests with a
-// downloading target that has progress, by the one asked about longest ago,
-// then id. A seeded target that was never asked about counts as asked when
-// its progress was reported.
-func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int) ([]*Request, error) {
+// downloading target that has progress, or a queued target sent (QueuedAt)
+// after queuedSince, by the one asked about longest ago, then id. A seeded target
+// that was never asked about counts as asked when its progress was reported,
+// and a queued one without progress as asked at the beginning of time.
+func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int, queuedSince time.Time) ([]*Request, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	type candidate struct {
@@ -1060,11 +1064,12 @@ func (f *fakeStore) ListDownloadingRequests(_ context.Context, limit int) ([]*Re
 		}
 		var checked *time.Time
 		for _, t := range targets {
-			if t.Status != StatusDownloading || t.Download == nil {
+			recentQueued := t.Status == StatusQueued && t.QueuedAt.After(queuedSince)
+			if !recentQueued && (t.Status != StatusDownloading || t.Download == nil) {
 				continue
 			}
 			at, ok := f.downloadChecked[t.ID]
-			if !ok {
+			if !ok && t.Download != nil {
 				at = t.Download.UpdatedAt
 			}
 			if checked == nil || at.Before(*checked) {
@@ -1805,8 +1810,9 @@ func (f *fakeStore) UpdateTargetDownload(_ context.Context, targetID int64, prog
 }
 
 // MarkTargetDownloadChecked mirrors the repository: it stamps a queued or
-// downloading target that has progress as asked about now, leaving the
-// progress alone, and records the stamp in downloadChecks.
+// downloading target as asked about now, with progress or not, leaving the
+// progress alone, and records the stamp in downloadChecks. Any other target
+// is not written.
 func (f *fakeStore) MarkTargetDownloadChecked(_ context.Context, targetID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1818,7 +1824,7 @@ func (f *fakeStore) MarkTargetDownloadChecked(_ context.Context, targetID int64)
 			if t.ID != targetID {
 				continue
 			}
-			if t.Download == nil || (t.Status != StatusQueued && t.Status != StatusDownloading) {
+			if t.Status != StatusQueued && t.Status != StatusDownloading {
 				return nil
 			}
 			if f.downloadChecked == nil {
@@ -1853,6 +1859,27 @@ func (f *fakeStore) UpdateTargetExternalStatus(_ context.Context, targetID int64
 	return nil
 }
 
+// UpdateTargetWording mirrors the repository: it writes only a changed wording
+// on a queued or downloading target, and touches nothing else.
+func (f *fakeStore) UpdateTargetWording(_ context.Context, targetID int64, wording StatusWording) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for rid, ts := range f.targets {
+		for i := range ts {
+			if ts[i].ID != targetID {
+				continue
+			}
+			if (ts[i].Status != StatusQueued && ts[i].Status != StatusDownloading) || ts[i].Wording == wording {
+				return nil
+			}
+			f.targets[rid][i].Wording = wording
+			f.wordingWrites = append(f.wordingWrites, targetID)
+			return nil
+		}
+	}
+	return nil
+}
+
 // RecordSubmission mirrors the repository's lease fence and its replacement of
 // the failed targets of the qualities it records, then records each target the
 // way a create followed by a status update would.
@@ -1879,6 +1906,11 @@ func (f *fakeStore) RecordSubmission(_ context.Context, id string, leaseUntil ti
 		f.targetSeq++
 		t.ID = f.targetSeq
 		t.RequestID = id
+		if t.Status == StatusQueued && t.QueuedAt.IsZero() {
+			// The repository stamps a target sent as queued; CreateTarget
+			// here stays a seeding helper that leaves it as given.
+			t.QueuedAt = time.Now().UTC()
+		}
 		f.targets[id] = append(f.targets[id], t)
 		updated, err := f.updateTargetLocked(t.ID, t.Status, t.ExternalID, t.ExternalStatus, t.LastError)
 		if err != nil {
@@ -1906,6 +1938,7 @@ func (f *fakeStore) updateTargetLocked(targetID int64, status Status, externalID
 				f.targets[rid][i].LastError = lastErr
 				if status == StatusCompleted || status == StatusFailed {
 					f.targets[rid][i].Download = nil
+					f.targets[rid][i].Wording = StatusWording{}
 					delete(f.downloadChecked, targetID)
 				}
 				requestID = rid

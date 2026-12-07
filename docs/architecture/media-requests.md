@@ -218,6 +218,46 @@ servers of a kind, or an Everything else with overrides, a 4K server, an HD
 server other than the media type's one Radarr or Sonarr, or no 4K server while
 one marked 4K exists) and everyone else on Standard.
 
+## Quality choice
+
+By default a request is fulfilled in 1080p, plus 2160p when the requester's
+playback ceiling allows 4K or `force_dual_quality` is on. The admin setting
+`quality_choice` (default off, next to `force_dual_quality`) changes that to one
+quality per request, chosen by the requester.
+
+- `media_requests.quality` stores the choice (`1080p` or `2160p`). NULL means no
+  choice: every row from before the column, and every request made while the
+  setting was off. Those keep today's rules, so turning the setting on or off
+  changes nothing in flight.
+- `allowedQualities` returns exactly the stored quality, so approval, retries,
+  the reconciler and `planSubmission` all resolve the same single target. A
+  stored 2160p is checked again at every submission against the requester's
+  current playback ceiling: if 4K is no longer allowed, or the lookup fails (a
+  failed lookup never grants 4K), that submission goes out as 1080p. The stored
+  choice is not rewritten. A chosen quality is exempt from the "no 4K server
+  configured" and "no route gives 4K" drops that trim an automatic 4K copy, so
+  a quality the servers cannot make fails visibly instead of finishing with no
+  copy. A routing rule that skips the chosen tier does the same: the request
+  fails with "a routing rule skips 4K for this title" (or 1080p), rather than
+  sitting approved with no target.
+- A title has one active request. A second person who asks for it while one is
+  active follows it and gets the quality already being fetched, whatever they
+  would have chosen.
+- Requests made while quality choice was on keep their stored quality after the
+  setting is turned off.
+- With quality choice on, watchlist adds request 1080p only.
+- With the setting on, `createRequest` stores 1080p when the client sends no
+  quality (older clients, watchlist adds, requesters without 4K). A 2160p choice
+  for a requester whose ceiling does not allow 4K, or one made while the ceiling
+  cannot be resolved, is refused with a `quality` field error; it is never
+  downgraded. A quality sent while the setting is off, or while
+  `force_dual_quality` is on, is refused too.
+- `force_dual_quality` keeps its meaning: both copies for everyone. While it is
+  on the choice is neither offered (`quality_choice` in `getRequestStatus` is
+  false), accepted nor applied to a stored request, so no choice is stored.
+- `getRequestStatus.quality_choice` is the server's answer for the viewer:
+  setting on, force-dual off, and the viewer's playback ceiling allows 4K.
+
 ## Transitions are guarded
 
 Every status or outcome write made by an admin, a user, or the reconcile pass
@@ -545,15 +585,23 @@ season is complete.
 
 A second task, `refresh_request_downloads`, runs every minute between reconcile
 passes (see [Download progress](#download-progress)). It asks only about
-targets in `downloading` that already have download progress and whose plugin
-declares `reports_download_progress`, and applies what the plugin answers
+targets in `downloading` that already have download progress, and targets that
+were sent as `queued` in the last 30 minutes (just sent, or sent again), and only
+when their plugin declares `reports_download_progress`; it applies what the plugin answers
 through the same code as reconcile: status transitions and download progress.
 It submits nothing, checks no library presence and sends no notification; those
-stay with the reconcile pass. `queued` targets stay on the five-minute cadence
-on purpose: a requested but unreleased movie can sit `queued` for months, and
-polling it every minute would multiply calls to the download server for
-nothing. A scheduled run is skipped, without a task history entry, while no
-downloading target has progress.
+stay with the reconcile pass. A `queued` target older than 30 minutes stays on
+the five-minute cadence on purpose: a requested but unreleased movie can sit
+`queued` for months, and polling it every minute would multiply calls to the
+download server for nothing. The 30-minute window is measured from the target's
+`queued_at`, which dates when it was sent as `queued`: it is set when the target
+is created (a retry replaces a failed target with a new one, so it restarts the
+window) and no other write moves it. It is not `updated_at`, which dates the
+target's last status change. A target with no `queued_at` (every target from
+before the column) counts as not recent. `queued_at` has no index: the pass
+filters by status and the table is small. A scheduled run is skipped,
+without a task history entry, while no downloading target has progress and no
+target has been queued for under 30 minutes.
 
 Two advisory locks keep the passes apart. The reconcile lock lets one server
 run each reconcile pass; the others skip. The request target write lock keeps
@@ -608,11 +656,17 @@ usually a blip, until the last report is 15 minutes old; the next unanswered
 pass then clears it, so a frozen figure stops showing and clients stop polling
 for it.
 
-The reconcile pass records a download's first progress, so progress appears
-within one reconcile pass of a download starting. From then on the refresh
-task refreshes it every minute, taking requests by their downloading target
-with progress asked about longest ago (`download_checked_at`), at most 200 a
-minute. A target counts as asked about whether or not its server answered, so
+For the first 30 minutes after a target is sent, the refresh task also asks
+about it while it is still `queued`, so a download that starts seconds after
+the plugin's first answer shows its progress, or its completion, within a
+minute instead of waiting for the next reconcile pass. After that window the
+reconcile pass records a download's first progress, so it appears within one
+reconcile pass of a download starting. The refresh task refreshes progress every
+minute, taking requests by their live target (downloading with progress, or
+recently queued) asked about longest ago (`download_checked_at`, a queued target
+never asked about first), at most 200 a minute. A recently queued target is
+marked asked about whether or not it has progress, so it rotates like the rest.
+Targets whose plugin does not report progress are not asked. A target counts as asked about whether or not its server answered, so
 one that stops answering takes its turn and moves to the back instead of
 heading every batch. A target leaves the refresh task as soon as its progress
 clears. A downloading target without progress stays with the reconcile pass
@@ -644,6 +698,42 @@ polling otherwise. The TMDB client keeps a title's detail for two minutes, so
 title pages polling a download share one TMDB fetch per server however many are
 open.
 
+### Plugin wording
+
+A router plugin can also send its own words with a target's status, in
+`FulfillmentTarget.wording` and `TargetStatus.wording` (plugin SDK v0.20.0 and
+later): a `label` of at most 24 characters and a `detail` of at most 140. The
+text is untrusted. The host checks it with the SDK's own
+`manifest.ValidateRequestStatusWording` (length in characters, one line, no
+control characters, no surrounding space) and drops wording that fails, whole
+and without cutting it, as the SDK directs; wording with a detail but no label
+is dropped too, since nothing would head it. Wording is plain text everywhere:
+clients never render it as HTML or markdown and never translate it.
+
+It lives on the target row (`wording_label` and `wording_detail` on
+`media_request_targets`, empty for none, with the same limits as check
+constraints). It follows the plugin: each status pass rewrites it when it
+changes and clears it when the plugin stops sending it, and it is written only
+while the target is queued or downloading. A target that completes or fails
+loses it, so a finished request reads in Silo's own words. A target whose
+status the plugin could not be asked about keeps what it had, until its download progress goes stale (the same age that clears the progress), when the wording clears too. So wording clears when the plugin stops reporting. The host also drops wording whole when the label or detail holds a Unicode format character (category Cf: bidi overrides and isolates, zero-width characters). It is not part of
+the status history, and a write touches neither `updated_at` nor the request.
+
+The v2 API gives every viewer, requester included, `wording` (`label`, and
+`detail` when present) on each target. The request's own `wording` is derived
+on the server: the first queued or downloading target that has wording,
+downloading before queued, then in quality order. It is absent for a request
+that is declined, cancelled, failed or completed, so those states keep Silo's
+words. The title detail's request state (and the watchlist titles') carries the same derived `wording`, under the same rules, so the title page's button can show it. That button links the requester to `/requests?tab=yours&request=<id>`, where the Requests page scrolls to and outlines that request.
+
+A client shows the request's `wording` in place of the generic Processing
+label, and the detail as secondary text, with one exception: live download
+progress wins while bytes move. When the request's `download` is in the
+`downloading` phase (or one the client does not know), show the percentage and
+time left instead. In the other phases (`queued`, `paused`, `stalled`,
+`importing`, `import_blocked`) the wording stands. Without wording, everything
+reads as before. The web client does this in `requestDisplayWording`.
+
 ## Re-requesting a failed title
 
 Creating a request deletes the requester's own failed requests for the same
@@ -666,8 +756,8 @@ download servers and routing rules and carry the servers' raw statuses and
 errors, none of which a requester can act on. The request's `last_error` is
 written for the admin who fixes the submission: it can name a server or a
 routing rule, or pass on a plugin's own error text. A requester still sees the
-request's state and `outcome_reason`, and each target's quality, status and
-`download`. An admin sees every field, on those operations and on the
+request's state and `outcome_reason`, and each target's quality, status,
+`download` and plugin `wording` (see [Plugin wording](#plugin-wording)). An admin sees every field, on those operations and on the
 `/api/v2/admin/requests` operations, except that an API key with scopes (the
 `admin:monitor:read` monitoring scope) reads the admin request list without
 any `last_error`, target `instance_name` or target `route_name`, and the

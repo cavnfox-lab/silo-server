@@ -80,6 +80,7 @@ import StarRating from "@/components/StarRating";
 import { MediaActionIcon } from "@/components/mediaActionIcons";
 import { useWatchPlaybackController } from "@/playback/watchPlaybackContext";
 import { parseWatchHref } from "@/pages/watchRouteHelpers";
+import ViewTransitionLink from "@/components/ViewTransitionLink";
 import VersionDropdown from "./VersionDropdown";
 import { reportProblemVersions } from "./reportProblemVersions";
 import AudioTracksPopover from "./AudioTracksPopover";
@@ -155,15 +156,9 @@ function PrimaryActionButton({ action }: { action: ActionBarPrimaryAction }) {
   const interactiveClass = inert
     ? ""
     : `${variant === "default" ? responsivePlayActionClass : responsivePrimaryActionClass} cursor-pointer shadow-md`;
-
-  return (
-    <Button
-      variant={variant}
-      onClick={action.onClick}
-      disabled={inert}
-      aria-busy={action.pending || undefined}
-      className={`${interactiveClass} relative h-11 gap-2.5 overflow-hidden rounded-full px-8 text-[0.9375rem] font-bold tracking-wide`}
-    >
+  const className = `${interactiveClass} relative h-11 gap-2.5 overflow-hidden rounded-full px-8 text-[0.9375rem] font-bold tracking-wide`;
+  const content = (
+    <>
       {Icon && (
         <Icon
           aria-hidden="true"
@@ -171,6 +166,26 @@ function PrimaryActionButton({ action }: { action: ActionBarPrimaryAction }) {
         />
       )}
       {action.label}
+    </>
+  );
+
+  if (action.href && !action.pending) {
+    return (
+      <Button asChild variant={variant} className={className}>
+        <ViewTransitionLink to={action.href}>{content}</ViewTransitionLink>
+      </Button>
+    );
+  }
+
+  return (
+    <Button
+      variant={variant}
+      onClick={action.onClick}
+      disabled={inert}
+      aria-busy={action.pending || undefined}
+      className={className}
+    >
+      {content}
     </Button>
   );
 }
@@ -191,6 +206,8 @@ export interface ActionBarPrimaryAction {
   label: string;
   icon?: LucideIcon;
   onClick?: () => void;
+  /** Renders a link instead of a button; takes the place of a disabled state. */
+  href?: string;
   /** Shows a spinner and blocks the action while it is in flight. */
   pending?: boolean;
   disabled?: boolean;

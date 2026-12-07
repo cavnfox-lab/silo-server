@@ -6,6 +6,7 @@ import type {
   RequestMediaResult,
   RequestMediaSeason,
   RequestSeasonProgress,
+  RequestWording,
   RequestMediaType,
   RequestSearchMediaType,
   RequestUserState,
@@ -80,6 +81,42 @@ export function requestDisplayState(
   }
 }
 
+/**
+ * The router plugin's own words to show in place of the generic Processing
+ * label, or undefined to show Silo's. The title page's request button uses it
+ * too, with the viewer's request state (no outcome). Only a processing request has them (a
+ * finished, declined or failed one keeps Silo's words), and live download
+ * progress wins while bytes are moving: a download in the downloading phase,
+ * or in a phase this client does not know, shows its percentage and time left
+ * instead. A wording without a label is ignored. The text is the plugin's:
+ * render it as plain text and do not translate it.
+ */
+export function requestDisplayWording(
+  request: Partial<Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">>,
+): RequestWording | undefined {
+  const wording = request.wording;
+  if (!wording?.label) return undefined;
+  if (requestDisplayState(request.status, request.outcome, request.state) !== "processing") {
+    return undefined;
+  }
+  const phase = request.download?.phase;
+  const moving =
+    phase !== undefined &&
+    !["queued", "paused", "stalled", "importing", "import_blocked"].includes(phase);
+  return moving ? undefined : wording;
+}
+
+/**
+ * Whether Silo's own download-phase line ("Waiting to download") shows under a
+ * request. It does not while the plugin's label is shown, since the label and
+ * its detail already say it; live progress (no wording) and no wording keep it.
+ */
+export function requestShowsDownloadPhase(
+  request: Partial<Pick<MediaRequest, "status" | "outcome" | "state" | "wording" | "download">>,
+): boolean {
+  return requestDisplayWording(request) === undefined;
+}
+
 export function formatRequestDisplayState(state: RequestDisplayState): string {
   switch (state) {
     case "pending":
@@ -142,6 +179,14 @@ export function canRemoveOwnRequest(request: Pick<MediaRequest, "outcome" | "tar
  */
 export function requestDetailHref(mediaType: RequestMediaType, tmdbID: number): string {
   return `/title/${mediaType}/${tmdbID}`;
+}
+
+/**
+ * The viewer's own requests, scrolled to and outlined at one request when its
+ * id is known (the title page's request button links here).
+ */
+export function ownRequestHref(requestID?: string): string {
+  return "/requests?tab=yours" + (requestID ? `&request=${encodeURIComponent(requestID)}` : "");
 }
 
 /** The media type a title URL names, or undefined for any other segment. */

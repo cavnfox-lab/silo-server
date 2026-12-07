@@ -76090,6 +76090,18 @@
       "value": " and individual accounts can override this default."
     }
   ],
+  "web.admin.settings.requests.general.qualityChoice": [
+    {
+      "type": 0,
+      "value": "Let requesters choose 1080p or 4K"
+    }
+  ],
+  "web.admin.settings.requests.general.qualityChoiceDescription": [
+    {
+      "type": 0,
+      "value": "Requesters whose playback limit allows 4K choose Standard (1080p) or 4K for each request, and only that version is requested. Everyone else gets Standard. Has no effect while “Also request a 4K version of every title” is on."
+    }
+  ],
   "web.admin.settings.requests.general.requestLimit": [
     {
       "type": 0,
@@ -140095,6 +140107,16 @@
       "value": "Downloading"
     }
   ],
+  "web.requests.download.downloadingPercent": [
+    {
+      "type": 0,
+      "value": "Downloading "
+    },
+    {
+      "type": 1,
+      "value": "percent"
+    }
+  ],
   "web.requests.download.importBlocked": [
     {
       "type": 0,
@@ -140391,6 +140413,56 @@
     {
       "type": 0,
       "value": " - Requests"
+    }
+  ],
+  "web.requests.quality.dialogDescription": [
+    {
+      "type": 0,
+      "value": "Pick the version of \""
+    },
+    {
+      "type": 1,
+      "value": "title"
+    },
+    {
+      "type": 0,
+      "value": "\" to request. Only one is requested."
+    }
+  ],
+  "web.requests.quality.dialogTitle": [
+    {
+      "type": 0,
+      "value": "Choose a quality"
+    }
+  ],
+  "web.requests.quality.label": [
+    {
+      "type": 0,
+      "value": "Quality"
+    }
+  ],
+  "web.requests.quality.standard": [
+    {
+      "type": 0,
+      "value": "Standard (1080p)"
+    }
+  ],
+  "web.requests.quality.standardHint": [
+    {
+      "type": 0,
+      "value": "Plays on every device and uses less storage."
+    }
+  ],
+  "web.requests.quality.uhd": [
+    {
+      "type": 0,
+      "value": "4K"
+    }
+  ],
+  "web.requests.quality.uhdHint": [
+    {
+      "type": 0,
+      "value": "Sharper picture. Needs a 4K screen and a fast connection, and uses more storage."
     }
   ],
   "web.requests.remove.action": [

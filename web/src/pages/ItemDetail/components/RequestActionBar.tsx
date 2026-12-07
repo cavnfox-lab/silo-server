@@ -16,6 +16,8 @@ import {
 import type { MediaRequest, RequestMediaDetail } from "@/api/types";
 import { CancelRequestDialog } from "@/components/CancelRequestDialog";
 import { RequestDownloadProgress } from "@/components/RequestDownloadProgress";
+import { RequestMovieDialog } from "@/components/RequestMovieDialog";
+import { useRequestQualityChoice } from "@/hooks/queries/useRequestQualityChoice";
 import { RequestSeasonsDialog } from "@/components/RequestSeasonsDialog";
 import {
   useCancelMediaRequest,
@@ -33,7 +35,9 @@ import {
   canCancelOwnRequest,
   formatRequestDisplayState,
   formatRequestReason,
+  ownRequestHref,
   requestDisplayState,
+  requestDisplayWording,
   requestInputFromMediaResult,
   type RequestDisplayState,
 } from "@/lib/mediaRequests";
@@ -84,12 +88,15 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
   const ownRequest = useOwnCancellableRequest(item);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [pickSeasons, setPickSeasons] = useState(false);
+  const [pickQuality, setPickQuality] = useState(false);
+  const qualityChoice = useRequestQualityChoice();
   // A series TMDB lists seasons for is requested season by season.
   const seasonPicker = item.media_type === "series" && (item.seasons?.length ?? 0) > 0;
 
   const state = requestDisplayState(item.request.status, undefined, item.request.state);
   const inLibrary =
     item.availability === "available" || state === "available" || Boolean(item.library_content_id);
+  const wording = requestDisplayWording(item.request);
   const following = item.request.following === true;
   // Someone else's open request: the viewer can ask to hear when it lands
   // instead of requesting the title again.
@@ -110,7 +117,9 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
       pending: createRequest.isPending,
       onClick: seasonPicker
         ? () => setPickSeasons(true)
-        : () => createRequest.mutate(requestInputFromMediaResult(item)),
+        : qualityChoice
+          ? () => setPickQuality(true)
+          : () => createRequest.mutate(requestInputFromMediaResult(item)),
     };
   } else if (inLibrary) {
     primaryAction = libraryHref
@@ -124,9 +133,15 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
     primaryAction = {
       // The viewer's side of a pending request: they asked, nobody has answered.
       label:
-        state === "pending" ? t("web.detail.request.requested") : formatRequestDisplayState(state),
+        state === "pending"
+          ? t("web.detail.request.requested")
+          : (wording?.label ?? formatRequestDisplayState(state)),
       icon: STATE_ICONS[state],
-      disabled: true,
+      ...(item.request.requested_by_viewer
+        ? {
+            href: ownRequestHref(item.request.request_id),
+          }
+        : { disabled: true }),
     };
   } else {
     primaryAction = { label: formatRequestReason(item.request.reason), icon: Ban, disabled: true };
@@ -216,7 +231,9 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
           })}
         </p>
       ) : null}
-      {item.request.download ? (
+      {wording?.detail && !inLibrary ? (
+        <p className="text-muted-foreground mt-2.5 text-xs">{wording.detail}</p>
+      ) : item.request.download && !wording ? (
         <RequestDownloadProgress download={item.request.download} className="mt-3 max-w-xs" />
       ) : null}
       {ownRequest ? (
@@ -227,6 +244,9 @@ export default function RequestActionBar({ item, libraryHref }: RequestActionBar
           onConfirm={() => cancelRequest.mutate(ownRequest.id)}
           isPending={cancelRequest.isPending}
         />
+      ) : null}
+      {!seasonPicker && qualityChoice ? (
+        <RequestMovieDialog open={pickQuality} onOpenChange={setPickQuality} item={item} />
       ) : null}
       {seasonPicker ? (
         <RequestSeasonsDialog

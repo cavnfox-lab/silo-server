@@ -2,6 +2,8 @@ package requests
 
 import (
 	"time"
+
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/manifest"
 )
 
 type MediaType string
@@ -66,6 +68,12 @@ type Target struct {
 	LastError       string    `json:"last_error,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+	// QueuedAt is when the target was sent to its plugin as queued (first
+	// sent, or sent again by a retry); the zero time when it never was. Unlike
+	// UpdatedAt, which dates the last status change, it dates the send, so the
+	// download refresh pass can tell a target sent moments ago from one that
+	// has sat queued for months.
+	QueuedAt time.Time `json:"-"`
 	// RouteID and RouteName record which routing rule sent the target (v2
 	// only); empty when the plugin routed it.
 	RouteID   string `json:"-"`
@@ -73,6 +81,45 @@ type Target struct {
 	// Download is how far the target's downloads are, while its plugin reports
 	// any (v2 only).
 	Download *DownloadProgress `json:"-"`
+	// Wording is the label and detail the target's router plugin last sent for
+	// it, empty when it sends none or the target is finished (v2 only).
+	Wording StatusWording `json:"-"`
+}
+
+// StatusWording is a router plugin's own words for a queued or downloading
+// target: a short label and a longer detail, both single-line plain text of at
+// most MaxWordingLabelRunes and MaxWordingDetailRunes characters. It is
+// untrusted: clients render it as text, never as markup. The zero value means
+// the plugin sent none, and a wording without a label is never kept.
+type StatusWording struct {
+	Label  string
+	Detail string
+}
+
+// Limits on StatusWording, in characters; the plugin SDK's own.
+const (
+	MaxWordingLabelRunes  = manifest.MaxRequestWordingLabelRunes
+	MaxWordingDetailRunes = manifest.MaxRequestWordingDetailRunes
+)
+
+// Empty reports whether there is nothing to show.
+func (w StatusWording) Empty() bool { return w.Label == "" }
+
+// Wording is the plugin wording to show for the request in place of its
+// generic status: the first live target with any, downloading before queued
+// (so a request with one target moving and one waiting reads as moving), then
+// in quality order. Empty when no queued or downloading target carries wording;
+// a finished target's wording is never used. Callers show live download
+// progress ahead of it.
+func (r *Request) Wording() StatusWording {
+	for _, live := range []Status{StatusDownloading, StatusQueued} {
+		for _, t := range r.Targets {
+			if t.Status == live && !t.Wording.Empty() {
+				return t.Wording
+			}
+		}
+	}
+	return StatusWording{}
 }
 
 // DownloadPhase is where a target's downloads are, as its router plugin
@@ -208,8 +255,12 @@ type Settings struct {
 	// WatchlistRequests lets adding a title that is not in the library to a
 	// watchlist request it too. v2 only; the frozen v1 shape does not carry
 	// it, and a v1 settings write keeps the stored value.
-	WatchlistRequests bool      `json:"-"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	WatchlistRequests bool `json:"-"`
+	// QualityChoice lets a requester whose playback ceiling allows 4K pick
+	// one quality (1080p or 2160p) per request. Off keeps HD plus an
+	// automatic 4K copy. v2 only, like WatchlistRequests.
+	QualityChoice bool      `json:"-"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type FeatureStatus struct {
@@ -231,6 +282,10 @@ type FeatureStatus struct {
 	// viewer's profile from requests, which also takes the watchlist's
 	// titles outside the library away from it (v2 only).
 	ProfileRequestsBlocked bool `json:"-"`
+	// QualityChoice reports that the viewer picks one quality when
+	// requesting: the server setting is on, force_dual_quality is off, and
+	// the viewer's playback ceiling allows 4K (v2 only).
+	QualityChoice bool `json:"-"`
 }
 
 type UserLimit struct {
@@ -277,7 +332,11 @@ type Request struct {
 	// reason was given. v2 only; the frozen v1 shape does not carry it.
 	OutcomeReason string `json:"-"`
 	// Source is what created the request. v2 only.
-	Source           Source     `json:"-"`
+	Source Source `json:"-"`
+	// Quality is the one quality the requester chose; empty on requests made
+	// without a choice, which follow the requester's ceiling and
+	// force_dual_quality. v2 only.
+	Quality          Quality    `json:"-"`
 	IntegrationKind  string     `json:"integration_kind,omitempty"`
 	IsAnime          bool       `json:"is_anime"`
 	Targets          []Target   `json:"targets,omitempty"`
@@ -445,6 +504,9 @@ type RequestState struct {
 	// Download is the active request's download progress. Only the title
 	// detail fills it; search and discovery do not load targets (v2 only).
 	Download *DownloadProgress `json:"-"`
+	// Wording is the active request's plugin wording, under the same rules as
+	// Request.Wording. Only the title detail and the watchlist fill it (v2 only).
+	Wording StatusWording `json:"-"`
 }
 
 type MediaResult struct {
@@ -536,6 +598,10 @@ type CreateRequestInput struct {
 	// Source records what created the request; empty means SourceDirect.
 	// Set by the watchlist path, never read from a client body.
 	Source Source `json:"-"`
+	// Quality is the requester's choice of one quality; empty means no
+	// choice. v2 only. Refused unless the server's quality choice is on and
+	// the viewer's playback ceiling allows it.
+	Quality Quality `json:"-"`
 }
 
 // RequestPageKey identifies the last emitted request in descending creation order.

@@ -18,19 +18,28 @@ import (
 // a blip.
 const staleDownloadProgress = 15 * time.Minute
 
+// recentQueuedWindow is how long after a target was sent to its plugin as
+// queued (first sent, or sent again by a retry; Target.QueuedAt) the download refresh pass asks about it, even
+// with no progress yet, so a download that starts seconds after the plugin's
+// first answer shows without waiting for the reconcile pass. Older queued
+// targets stay on the reconcile cadence.
+const recentQueuedWindow = 30 * time.Minute
+
 // RefreshDownloads is the download refresh pass. For each active request with
-// a downloading target that has download progress, least recently asked about
-// first, it asks the plugins that declare reports_download_progress about
+// a downloading target that has download progress, or a queued target sent in
+// the last recentQueuedWindow, least recently asked about first, it asks the plugins that declare reports_download_progress about
 // those targets and applies the answer the way reconcile does: status
 // transitions and download progress. It submits nothing, checks no library
 // presence and sends no notification; the reconcile pass keeps those.
 //
-// Only a target with progress is polled. The reconcile pass records a
-// download's first progress, and a target leaves this pass as soon as its
-// progress clears, so a target whose plugin reports none (a legacy plugin, or
-// one with nothing in its download queue for it) costs no call a minute.
-// Queued targets stay on the reconcile cadence, since a title can sit queued
-// for months before release.
+// A downloading target is polled only while it has progress: a target leaves
+// this pass as soon as its progress clears, so a target whose plugin reports
+// none (a legacy plugin, or one with nothing in its download queue for it)
+// costs no call a minute. A queued target is polled only in the
+// recentQueuedWindow after it became queued, so a download that starts soon
+// after sending shows at once; after that it stays on the reconcile cadence,
+// since a title can sit queued for months before release. Either way only a
+// plugin that declares reports_download_progress is asked.
 //
 // budget bounds the pass, zero or less leaving it to ctx: once it has run
 // out, the call in flight is cut and no further request is asked about. The
@@ -52,7 +61,7 @@ func (s *Service) RefreshDownloads(ctx context.Context, limit int, budget time.D
 		checkCtx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
-	reqs, err := s.store.ListDownloadingRequests(ctx, limit)
+	reqs, err := s.store.ListDownloadingRequests(ctx, limit, s.now().Add(-recentQueuedWindow))
 	if err != nil || len(reqs) == 0 {
 		return DownloadRefreshResult{}, err
 	}
@@ -101,7 +110,11 @@ func (s *Service) RefreshDownloads(ctx context.Context, limit int, budget time.D
 }
 
 // refreshRequestDownloads checks one request's downloading targets that have
-// progress and whose plugin reports it, and applies what it answers. A target
+// progress, and its queued targets sent within recentQueuedWindow, whose
+// plugin reports progress, and applies what it answers. A queued target moves
+// to downloading or completed through applyTargetStatuses, as in reconcile,
+// and every queued target asked about, answered or not, is marked asked about
+// so it takes its turn in the rotation. A target
 // with progress that its server can no longer be asked about (gone, disabled
 // or unusable), or whose plugin no longer declares progress, has the progress
 // cleared: it is stale, and clearing it takes the target off this pass.
@@ -112,10 +125,12 @@ func (s *Service) RefreshDownloads(ctx context.Context, limit int, budget time.D
 // request's other targets are still asked about. checked is false when no
 // target was asked about.
 func (s *Service) refreshRequestDownloads(ctx, checkCtx context.Context, fc *fulfillContext, req Request, targets []Target) (change reconcileChange, checked bool, err error) {
+	queuedSince := s.now().Add(-recentQueuedWindow)
 	var polled []Target
 	var featureErr error
 	for _, t := range targets {
-		if t.Status != StatusDownloading || t.Download == nil {
+		recentQueued := t.Status == StatusQueued && t.QueuedAt.After(queuedSince)
+		if !recentQueued && (t.Status != StatusDownloading || t.Download == nil) {
 			continue
 		}
 		reports, err := s.targetReportsProgress(ctx, fc, req.MediaType, t)
@@ -124,10 +139,17 @@ func (s *Service) refreshRequestDownloads(ctx, checkCtx context.Context, fc *ful
 			if err := s.settleUnansweredDownload(ctx, t); err != nil {
 				return reconcileUnchanged, false, errors.Join(featureErr, err)
 			}
+			if err := s.markQueuedDownloadChecked(ctx, t); err != nil {
+				return reconcileUnchanged, false, errors.Join(featureErr, err)
+			}
 			continue
 		}
 		if !reports {
 			if err := s.store.UpdateTargetDownload(ctx, t.ID, nil); err != nil {
+				return reconcileUnchanged, false, err
+			}
+			// Nothing to clear, but no call is made for it: rotate it.
+			if err := s.markQueuedDownloadChecked(ctx, t); err != nil {
 				return reconcileUnchanged, false, err
 			}
 			continue
@@ -139,19 +161,42 @@ func (s *Service) refreshRequestDownloads(ctx, checkCtx context.Context, fc *ful
 	}
 	statuses, checkErr := s.checkTargetStatuses(checkCtx, req, polled, fc)
 	change, err = s.applyTargetStatuses(ctx, newCompletionCheck(req, nil), polled, statuses)
+	if err == nil {
+		// A queued target without progress is not stamped by the apply path
+		// (nothing to write), so stamp it here; it is a no-op once the target
+		// has left queued or downloading.
+		for _, t := range polled {
+			if markErr := s.markQueuedDownloadChecked(ctx, t); markErr != nil {
+				err = markErr
+				break
+			}
+		}
+	}
 	if err != nil {
 		return reconcileUnchanged, true, errors.Join(featureErr, err, checkErr)
 	}
 	return change, true, errors.Join(featureErr, checkErr)
 }
 
+// markQueuedDownloadChecked stamps a queued target without progress as asked
+// about, so it takes its turn in the refresh rotation. A target with progress
+// is stamped by the progress write or settleUnansweredDownload, and any other
+// is not in the rotation, so both are left alone.
+func (s *Service) markQueuedDownloadChecked(ctx context.Context, t Target) error {
+	if t.Status != StatusQueued || t.Download != nil {
+		return nil
+	}
+	return s.store.MarkTargetDownloadChecked(ctx, t.ID)
+}
+
 // HasDownloadsToRefresh reports whether the download refresh pass has any
-// work: an active request with a downloading target that has progress.
+// work: an active request with a downloading target that has progress, or a
+// queued target sent within recentQueuedWindow.
 func (s *Service) HasDownloadsToRefresh(ctx context.Context) (bool, error) {
 	if s == nil || s.store == nil || s.router == nil {
 		return false, nil
 	}
-	reqs, err := s.store.ListDownloadingRequests(ctx, 1)
+	reqs, err := s.store.ListDownloadingRequests(ctx, 1, s.now().Add(-recentQueuedWindow))
 	return len(reqs) > 0, err
 }
 
@@ -159,12 +204,18 @@ func (s *Service) HasDownloadsToRefresh(ctx context.Context) (bool, error) {
 // to, without getting its status back. A queued or downloading target with
 // progress keeps it, marked as asked about so the download refresh pass takes
 // the others first next time, until the progress is staleDownloadProgress
-// old; then the progress is cleared. Any other target is not written.
+// old; then the progress and the plugin's wording are cleared. Any other target is not written.
 func (s *Service) settleUnansweredDownload(ctx context.Context, t Target) error {
 	if t.Download == nil || (t.Status != StatusQueued && t.Status != StatusDownloading) {
 		return nil
 	}
 	if s.now().Sub(t.Download.UpdatedAt) > staleDownloadProgress {
+		// The plugin's wording ages out with the progress it sat beside.
+		if !t.Wording.Empty() {
+			if err := s.store.UpdateTargetWording(ctx, t.ID, StatusWording{}); err != nil {
+				return err
+			}
+		}
 		return s.store.UpdateTargetDownload(ctx, t.ID, nil)
 	}
 	return s.store.MarkTargetDownloadChecked(ctx, t.ID)
@@ -213,16 +264,25 @@ func (s *Service) keepsReportedProgress(ctx context.Context, fc *fulfillContext,
 	return features.ReportsDownloadProgress, nil
 }
 
-// activeRequestDownload loads an active request's targets for its download
-// progress. Only a queued or downloading request can have any, so any other
+// liveStatus is what a request's live targets report to the viewer: their
+// aggregate download progress and the plugin's wording. Either is empty when
+// no target has any.
+type liveStatus struct {
+	Download *DownloadProgress
+	Wording  StatusWording
+}
+
+// activeRequestLiveStatus loads an active request's targets for their live
+// status. Only a queued or downloading request can have any, so any other
 // costs no query.
-func (s *Service) activeRequestDownload(ctx context.Context, req *Request) (*DownloadProgress, error) {
+func (s *Service) activeRequestLiveStatus(ctx context.Context, req *Request) (liveStatus, error) {
 	if req == nil || req.Outcome != OutcomeActive || (req.Status != StatusQueued && req.Status != StatusDownloading) {
-		return nil, nil
+		return liveStatus{}, nil
 	}
 	targets, err := s.store.ListTargets(ctx, req.ID)
 	if err != nil {
-		return nil, err
+		return liveStatus{}, err
 	}
-	return (&Request{Targets: targets}).Download(), nil
+	live := &Request{Targets: targets}
+	return liveStatus{Download: live.Download(), Wording: live.Wording()}, nil
 }

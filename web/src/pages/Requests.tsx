@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { Film, Info, Library, RefreshCw, Tv } from "lucide-react";
 import BrandCarousel from "@/components/BrandCarousel";
@@ -27,6 +27,7 @@ import {
 } from "@/hooks/queries/useRequests";
 import { useProfileRequestsAllowed } from "@/hooks/useCanRequest";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { motionScrollBehavior } from "@/hooks/usePrefersReducedMotion";
 import { useWatchlistTitleToggle } from "@/hooks/useWatchlistTitleToggle";
 import { useUICustomization } from "@/hooks/useUICustomization";
 import { formatRelativeTime } from "@/lib/date";
@@ -41,6 +42,8 @@ import {
   requestDetailHref,
   requestDiscoverSectionHref,
   requestDisplayState,
+  requestDisplayWording,
+  requestShowsDownloadPhase,
   requestSearchHref,
   tmdbImageURL,
   type RequestDisplayState,
@@ -323,6 +326,10 @@ function YoursTab({
   onBrowse?: () => void;
 }) {
   const t = useT();
+  // /requests?tab=yours&request=<id> (the title page's request button) opens at
+  // that request.
+  const [searchParams] = useSearchParams();
+  const highlightedID = searchParams.get("request");
   const cancelRequest = useCancelMediaRequest();
   const [cancelTarget, setCancelTarget] = useState<MediaRequest | null>(null);
   const cancellingID = cancelRequest.isPending ? cancelRequest.variables : undefined;
@@ -384,6 +391,7 @@ function YoursTab({
                   <RequestRow
                     key={request.id}
                     request={request}
+                    highlighted={request.id === highlightedID}
                     linkTitle={onBrowse !== undefined}
                     // Every request on this tab is the account's own.
                     onCancel={
@@ -450,6 +458,7 @@ function RequestRow({
   isCancelling,
   onRemove,
   isRemoving,
+  highlighted,
 }: {
   request: MediaRequest;
   /** Links the poster and title to the title's page. */
@@ -460,9 +469,18 @@ function RequestRow({
   /** Offered only on a failed request that delivered nothing. */
   onRemove?: () => void;
   isRemoving: boolean;
+  /** The request the page was opened at: scrolled to and outlined. */
+  highlighted: boolean;
 }) {
   const t = useT();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlighted) {
+      rowRef.current?.scrollIntoView({ block: "center", behavior: motionScrollBehavior() });
+    }
+  }, [highlighted]);
   const state = requestDisplayState(request.status, request.outcome, request.state);
+  const wording = requestDisplayWording(request);
   const href = requestDetailHref(request.media_type, request.tmdb_id);
   const poster = tmdbImageURL(request.poster_path, "w154");
   const MediaIcon = request.media_type === "series" ? Tv : Film;
@@ -485,7 +503,14 @@ function RequestRow({
   );
 
   return (
-    <li className="flex gap-3 py-3 sm:gap-4" data-request-id={request.id}>
+    <li
+      ref={rowRef}
+      className={cn(
+        "flex gap-3 py-3 sm:gap-4",
+        highlighted && "bg-accent/40 ring-primary/60 -mx-2 rounded-md px-2 ring-1",
+      )}
+      data-request-id={request.id}
+    >
       {linkTitle ? (
         <ViewTransitionLink to={href} tabIndex={-1} aria-hidden className={posterClass}>
           {posterContent}
@@ -515,10 +540,21 @@ function RequestRow({
                 {request.title}
               </span>
             )}
-            {state ? <RequestStatusBadge state={state} /> : null}
+            {state ? (
+              <RequestStatusBadge
+                state={state}
+                label={wording?.label}
+                title={wording?.detail || undefined}
+              />
+            ) : null}
           </div>
           <p className="text-muted-foreground text-xs">{details.join(" · ")}</p>
-          {request.download ? (
+          {wording?.detail ? (
+            <p dir="auto" className="text-muted-foreground text-xs break-words">
+              {wording.detail}
+            </p>
+          ) : null}
+          {request.download && requestShowsDownloadPhase(request) ? (
             <RequestDownloadProgress
               download={request.download}
               className="w-64 max-w-full py-0.5"

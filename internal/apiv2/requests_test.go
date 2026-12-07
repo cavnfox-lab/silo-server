@@ -19,6 +19,8 @@ type fakeRequests struct {
 	err      error
 	// detailDownload is the download progress GetDetail reports.
 	detailDownload *mediarequests.DownloadProgress
+	// detailWording is the plugin wording GetDetail reports.
+	detailWording mediarequests.StatusWording
 
 	lastViewer mediarequests.Viewer
 	lastFilter mediarequests.ListFilter
@@ -93,7 +95,7 @@ func (f *fakeRequests) GetDetail(_ context.Context, viewer mediarequests.Viewer,
 		MediaType: mediaType, TMDBID: tmdbID, IMDbID: "tt0113277", Title: "Heat", Year: 1995, Runtime: 170, Genres: []string{"Crime"},
 		Cast: []mediarequests.MediaCastMember{{Name: "Al Pacino", Character: "Vincent Hanna"}}, Director: "Michael Mann",
 		Recommendations: []mediarequests.MediaResult{fixtureResult(950)}, Availability: mediarequests.AvailabilityAvailable,
-		LibraryContentID: "movie:heat-1995", Request: mediarequests.RequestState{Reason: "already_available", Download: f.detailDownload},
+		LibraryContentID: "movie:heat-1995", Request: mediarequests.RequestState{Reason: "already_available", Download: f.detailDownload, Wording: f.detailWording},
 	}, nil
 }
 
@@ -296,5 +298,26 @@ func TestListMyRequestsOmitsZeroDownloadEstimate(t *testing.T) {
 	}
 	if len(body.Items[0].Targets) != 1 || body.Items[0].Targets[0].Download == nil || body.Items[0].Targets[0].Download.EstimatedCompletionAt != nil {
 		t.Fatalf("targets = %+v, want progress without estimated_completion_at", body.Items[0].Targets)
+	}
+}
+
+func TestRequestMediaDetailCarriesWordingOnlyWhenSet(t *testing.T) {
+	svc := fixtureRequests()
+	get := func() RequestMediaDetail {
+		rec := do(t, NewHandler(requestDeps(svc)), http.MethodGet, Prefix+"/requests/detail/movie/949", "", requestOwner)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
+		}
+		var body RequestMediaDetail
+		decodeBody(t, rec.Body, &body)
+		return body
+	}
+	if w := get().Request.Wording; w != nil {
+		t.Fatalf("wording = %+v, want none", w)
+	}
+	svc.detailWording = mediarequests.StatusWording{Label: "Grabbing", Detail: "Waiting for a slot"}
+	w := get().Request.Wording
+	if w == nil || w.Label != "Grabbing" || w.Detail != "Waiting for a slot" {
+		t.Fatalf("wording = %+v, want Grabbing / Waiting for a slot", w)
 	}
 }

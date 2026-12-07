@@ -82674,6 +82674,18 @@
       "value": " åñđ îñđîṽîđûåļ åççöûñţš çåñ öṽéŕŕîđé ţĥîš đéƒåûļţ.~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
     }
   ],
+  "web.admin.settings.requests.general.qualityChoice": [
+    {
+      "type": 0,
+      "value": "⟦Ļéţ ŕéǫûéšţéŕš çĥööšé 1080þ öŕ 4Ķ~~~~~~~~~~~~~~⟧"
+    }
+  ],
+  "web.admin.settings.requests.general.qualityChoiceDescription": [
+    {
+      "type": 0,
+      "value": "⟦Ŕéǫûéšţéŕš ŵĥöšé þļåýƀåçķ ļîɱîţ åļļöŵš 4Ķ çĥööšé Šţåñđåŕđ (1080þ) öŕ 4Ķ ƒöŕ éåçĥ ŕéǫûéšţ, åñđ öñļý ţĥåţ ṽéŕšîöñ îš ŕéǫûéšţéđ. Éṽéŕýöñé éļšé ĝéţš Šţåñđåŕđ. Ĥåš ñö éƒƒéçţ ŵĥîļé “Åļšö ŕéǫûéšţ å 4Ķ ṽéŕšîöñ öƒ éṽéŕý ţîţļé” îš öñ.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
+    }
+  ],
   "web.admin.settings.requests.general.requestLimit": [
     {
       "type": 0,
@@ -152323,6 +152335,20 @@
       "value": "⟦Đöŵñļöåđîñĝ~~~~~⟧"
     }
   ],
+  "web.requests.download.downloadingPercent": [
+    {
+      "type": 0,
+      "value": "⟦Đöŵñļöåđîñĝ "
+    },
+    {
+      "type": 1,
+      "value": "percent"
+    },
+    {
+      "type": 0,
+      "value": "~~~~~⟧"
+    }
+  ],
   "web.requests.download.importBlocked": [
     {
       "type": 0,
@@ -152635,6 +152661,56 @@
     {
       "type": 0,
       "value": " - Ŕéǫûéšţš~~~~~⟧"
+    }
+  ],
+  "web.requests.quality.dialogDescription": [
+    {
+      "type": 0,
+      "value": "⟦Þîçķ ţĥé ṽéŕšîöñ öƒ \""
+    },
+    {
+      "type": 1,
+      "value": "title"
+    },
+    {
+      "type": 0,
+      "value": "\" ţö ŕéǫûéšţ. Öñļý öñé îš ŕéǫûéšţéđ.~~~~~~~~~~~~~~~~~~~~~~~⟧"
+    }
+  ],
+  "web.requests.quality.dialogTitle": [
+    {
+      "type": 0,
+      "value": "⟦Çĥööšé å ǫûåļîţý~~~~~~~⟧"
+    }
+  ],
+  "web.requests.quality.label": [
+    {
+      "type": 0,
+      "value": "⟦Ǫûåļîţý~~~⟧"
+    }
+  ],
+  "web.requests.quality.standard": [
+    {
+      "type": 0,
+      "value": "⟦Šţåñđåŕđ (1080þ)~~~~~~~⟧"
+    }
+  ],
+  "web.requests.quality.standardHint": [
+    {
+      "type": 0,
+      "value": "⟦Þļåýš öñ éṽéŕý đéṽîçé åñđ ûšéš ļéšš šţöŕåĝé.~~~~~~~~~~~~~~~~~~⟧"
+    }
+  ],
+  "web.requests.quality.uhd": [
+    {
+      "type": 0,
+      "value": "⟦4Ķ~⟧"
+    }
+  ],
+  "web.requests.quality.uhdHint": [
+    {
+      "type": 0,
+      "value": "⟦Šĥåŕþéŕ þîçţûŕé. Ñééđš å 4Ķ šçŕééñ åñđ å ƒåšţ çöññéçţîöñ, åñđ ûšéš ɱöŕé šţöŕåĝé.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
     }
   ],
   "web.requests.remove.action": [

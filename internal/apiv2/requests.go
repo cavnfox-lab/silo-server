@@ -34,6 +34,8 @@ type RequestMediaState struct {
 	// Download is filled on the title detail and the watchlist titles only:
 	// search and discovery do not load each result's targets.
 	Download *RequestDownload `json:"download,omitempty" doc:"How far the active request's downloads are, while its download server reports them. Only the title detail (getRequestMediaDetail) and the watchlist titles (listWatchlistTitles) carry it"`
+	// Wording is filled on the same two responses as Download.
+	Wording *RequestWording `json:"wording,omitempty" doc:"The plugin's own words for the active request, taken from a downloading target before a queued one, while the request is queued or downloading and the plugin sends them. Absent otherwise. Live download progress, when present, is shown ahead of it. Only the title detail (getRequestMediaDetail) and the watchlist titles (listWatchlistTitles) carry it"`
 }
 
 // RequestDownload is how far downloads are, as the download server last
@@ -46,6 +48,22 @@ type RequestDownload struct {
 	EstimatedCompletionAt *Instant `json:"estimated_completion_at,omitempty" doc:"When the download server expects the downloads to finish; absent when it cannot tell" example:"2026-01-02T03:16:05.000Z"`
 	Downloads             int      `json:"downloads" minimum:"0" doc:"Distinct downloads in flight; a season pack counts once" example:"1"`
 	UpdatedAt             Instant  `json:"updated_at" doc:"When the server last heard from the download server. A client may hide figures older than about ten minutes" example:"2026-01-02T03:04:05.000Z"`
+}
+
+// RequestWording is a request router plugin's own words for a request that is
+// queued or downloading. It is plain text written by the plugin, not by Silo:
+// show it as text, never as HTML or markdown, and do not translate it.
+type RequestWording struct {
+	Label  string `json:"label" maxLength:"24" doc:"A short label, at most 24 characters, one line" example:"Searching"`
+	Detail string `json:"detail,omitempty" maxLength:"140" doc:"A longer explanation, at most 140 characters, one line; show it as secondary text" example:"Looking for a release"`
+}
+
+// requestWordingOf maps wording; nil when there is none to show.
+func requestWordingOf(w mediarequests.StatusWording) *RequestWording {
+	if w.Empty() {
+		return nil
+	}
+	return &RequestWording{Label: w.Label, Detail: w.Detail}
 }
 
 // RequestMediaResult is one discovery or search card.
@@ -207,6 +225,8 @@ type RequestTarget struct {
 	UpdatedAt       Instant `json:"updated_at" example:"2026-01-02T03:04:05.000Z"`
 	// Download is set while the target's router plugin reports progress.
 	Download *RequestDownload `json:"download,omitempty" doc:"How far this target's downloads are, while its download server reports them"`
+	// Wording is set while the target is queued or downloading and its router plugin sends its own words.
+	Wording *RequestWording `json:"wording,omitempty" doc:"The plugin's own words for this target, while it is queued or downloading and the plugin sends them. Visible to the requester"`
 }
 
 // MediaRequest is one media request.
@@ -227,6 +247,7 @@ type MediaRequest struct {
 	Outcome              string                  `json:"outcome" doc:"active, declined, cancelled, failed" example:"active"`                                                                                                                                                    //nolint:misspell // the store's spelling
 	State                string                  `json:"state" doc:"The one state to show a user: pending, approved, processing, partially_available (some requested seasons are in the library), available (in the library), declined, cancelled or failed" example:"pending"` //nolint:misspell // the store's spelling
 	Seasons              []int                   `json:"seasons" doc:"Series: the requested season numbers; empty means the whole series (requests made through v1 or before season requests)"`
+	Quality              string                  `json:"quality,omitempty" doc:"The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it" example:"1080p"`
 	SeasonProgress       []RequestSeasonProgress `json:"season_progress" doc:"Series season requests: each requested season's episodes, once the series is in the library; empty otherwise"`
 	OutcomeReason        string                  `json:"outcome_reason,omitempty" doc:"Why the request was declined or withdrawn, when a reason was given"`
 	Source               string                  `json:"source" doc:"What created the request: direct (the Request button or an API create) or watchlist (adding a title that is not in the library to a watchlist); more values may be added" example:"direct"`
@@ -243,6 +264,7 @@ type MediaRequest struct {
 	UpdatedAt            Instant                 `json:"updated_at" example:"2026-01-02T03:04:05.000Z"`
 	ApprovedAt           *Instant                `json:"approved_at,omitempty"`
 	CompletedAt          *Instant                `json:"completed_at,omitempty"`
+	Wording              *RequestWording         `json:"wording,omitempty" doc:"The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it"`
 	Download             *RequestDownload        `json:"download,omitempty" doc:"How far the request's downloads are over all its servers (1080p and 4K together), while any reports them: bytes summed, the phase that needs the most attention, the latest estimate, and the oldest report's time"`
 }
 
@@ -269,6 +291,7 @@ type MediaRequestCreate struct {
 	PosterPath   string `json:"poster_path,omitempty" doc:"TMDB image path"`
 	BackdropPath string `json:"backdrop_path,omitempty" doc:"TMDB image path"`
 	Seasons      []int  `json:"seasons,omitempty" maxItems:"200" doc:"Series only: the season numbers to request, starting at 1 (a season below 1 is refused). Omitted: every aired season not yet complete in the library" example:"[2,3]"`
+	Quality      string `json:"quality,omitempty" enum:"1080p,2160p" doc:"The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)" example:"1080p"`
 }
 
 // MediaRequestCreateInput is the createRequest request.
@@ -529,6 +552,7 @@ func (reg *Registry) createRequest(ctx context.Context, in *MediaRequestCreateIn
 		PosterPath:   in.Body.PosterPath,
 		BackdropPath: in.Body.BackdropPath,
 		Seasons:      in.Body.Seasons,
+		Quality:      mediarequests.Quality(in.Body.Quality),
 	})
 	if err != nil {
 		return nil, requestProblem(err)
@@ -832,7 +856,7 @@ func requestSourceOf(s mediarequests.Source) mediarequests.Source {
 // (which server and routing rule took each target, the server's own ids and
 // raw statuses, and the submission and target errors, which can name servers
 // and routing rules) go to an admin only. A requester keeps each target's
-// quality, status and download progress.
+// quality, status, download progress and the plugin's wording.
 func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) MediaRequest {
 	out := MediaRequest{
 		ID:               ID(r.ID),
@@ -853,6 +877,7 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		SeasonProgress:   requestSeasonProgressOf(r.SeasonProgress),
 		OutcomeReason:    r.OutcomeReason,
 		Source:           string(requestSourceOf(r.Source)),
+		Quality:          string(r.Quality),
 		IsAnime:          r.IsAnime,
 		Targets:          make([]RequestTarget, 0, len(r.Targets)),
 		LibraryContentID: r.LibraryContentID,
@@ -861,6 +886,9 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		ApprovedAt:       instantPtr(r.ApprovedAt),
 		CompletedAt:      instantPtr(r.CompletedAt),
 		Download:         requestDownloadOf(r.Download()),
+	}
+	if r.Outcome == mediarequests.OutcomeActive {
+		out.Wording = requestWordingOf(r.Wording())
 	}
 	if viewer.IsAdmin {
 		out.IntegrationKind, out.ExternalID, out.ExternalStatus, out.LastError = r.IntegrationKind, r.ExternalID, r.ExternalStatus, r.LastError
@@ -873,7 +901,7 @@ func mediaRequestOf(r *mediarequests.Request, viewer mediarequests.Viewer) Media
 		target := RequestTarget{
 			ID: IDFromInt(t.ID), RequestID: ID(t.RequestID), Quality: string(t.Quality), IsAnime: t.IsAnime,
 			Status: string(t.Status), CreatedAt: NewInstant(t.CreatedAt), UpdatedAt: NewInstant(t.UpdatedAt),
-			Download: requestDownloadOf(t.Download),
+			Download: requestDownloadOf(t.Download), Wording: requestWordingOf(t.Wording),
 		}
 		if viewer.IsAdmin {
 			target.IntegrationID, target.IntegrationKind, target.InstanceName = t.IntegrationID, t.IntegrationKind, t.InstanceName
@@ -940,7 +968,7 @@ func requestSeasonProgressOf(progress []mediarequests.SeasonProgress) []RequestS
 }
 
 func requestMediaStateOf(s mediarequests.RequestState) RequestMediaState {
-	return RequestMediaState{Status: string(s.Status), Requestable: s.Requestable, Reason: s.Reason, RequestID: ID(s.RequestID), Following: s.Following, RequestedByViewer: s.RequestedByViewer, State: string(s.State), Download: requestDownloadOf(s.Download)}
+	return RequestMediaState{Status: string(s.Status), Requestable: s.Requestable, Reason: s.Reason, RequestID: ID(s.RequestID), Following: s.Following, RequestedByViewer: s.RequestedByViewer, State: string(s.State), Download: requestDownloadOf(s.Download), Wording: requestWordingOf(s.Wording)}
 }
 
 func requestMediaResultsOf(results []mediarequests.MediaResult) []RequestMediaResult {

@@ -333,12 +333,36 @@ func (s *Service) filterPageByCeiling(ctx context.Context, raw *tmdb.MediaPage, 
 	return &filtered, nil
 }
 
-// allowedQualities returns the qualities a request may receive: 1080p always,
-// plus 2160p when force-dual is on or the requester's entitlement ceiling allows 4K.
+// choseQuality reports whether the request is fulfilled in the one quality its
+// requester chose. force_dual_quality outranks a stored choice: its admin
+// text promises both copies for everyone, so while it is on a choice is
+// ignored (and none is offered or accepted). Requests without a stored choice,
+// every one made before the choice existed or while it was off, never match.
+func (r Request) choseQuality(settings Settings) bool {
+	return r.Quality != "" && !settings.ForceDualQuality
+}
+
 // allowedQualities returns the qualities the request should be fulfilled in.
+// A request with a stored choice gets exactly that quality, except that a
+// stored 2160p is checked against the requester's ceiling again on every
+// submission and falls back to 1080p (the stored choice is left as it is)
+// when 4K is no longer allowed or the lookup failed. Any other request gets 1080p, plus 2160p when force-dual
+// is on or the requester's entitlement ceiling allows 4K.
 // resolved is false when the requester's entitlement could not be looked up,
 // so the answer is the HD-only fail-safe rather than the real policy.
 func (s *Service) allowedQualities(ctx context.Context, req Request, settings Settings) (qualities []Quality, resolved bool) {
+	if req.choseQuality(settings) {
+		if req.Quality != Quality2160p {
+			return []Quality{req.Quality}, true
+		}
+		// A stored 4K choice is checked again now: the requester's ceiling may
+		// have dropped since it was made. A failed lookup never grants 4K.
+		ceiling, resolved := s.requesterCeiling(ctx, req.RequestedByUserID, req.RequestedByProfileID)
+		if resolved && access.QualityAllowed(access.PlaybackQuality4K, ceiling) {
+			return []Quality{Quality2160p}, true
+		}
+		return []Quality{Quality1080p}, resolved
+	}
 	out := []Quality{Quality1080p}
 	ceiling, resolved := s.requesterCeiling(ctx, req.RequestedByUserID, req.RequestedByProfileID)
 	// QualityAllowed treats an empty ceiling as "no cap" (the "Any" preset), so a
@@ -703,9 +727,11 @@ func (s *Service) GetDetail(ctx context.Context, viewer Viewer, mediaType MediaT
 	}
 	primaryState := requestStateFor(viewer, policy, available, primaryRequests[raw.ID])
 	primaryState.Following = primaryRequests[raw.ID] != nil && primaryFollowing[raw.ID]
-	if primaryState.Download, err = s.activeRequestDownload(ctx, primaryRequests[raw.ID]); err != nil {
+	live, err := s.activeRequestLiveStatus(ctx, primaryRequests[raw.ID])
+	if err != nil {
 		return nil, err
 	}
+	primaryState.Download, primaryState.Wording = live.Download, live.Wording
 
 	detail := &MediaDetail{
 		MediaType:           mediaType,
@@ -774,7 +800,8 @@ func (s *Service) CreateRequest(ctx context.Context, viewer Viewer, input Create
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("request service is not configured")
 	}
-	if err := s.ensureRequestsEnabled(ctx); err != nil {
+	settings, err := s.enabledSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.ensureViewerRequestsAllowed(ctx, viewer); err != nil {
@@ -785,6 +812,9 @@ func (s *Service) CreateRequest(ctx context.Context, viewer Viewer, input Create
 		return nil, err
 	}
 	if err := s.ensureCreateAllowedByCeiling(ctx, viewer, normalized); err != nil {
+		return nil, err
+	}
+	if normalized.Quality, err = s.resolveRequestQuality(ctx, viewer, settings, normalized.Quality); err != nil {
 		return nil, err
 	}
 	tvdbLookupFailed := s.enrichExternalIDs(ctx, &normalized)
@@ -1353,6 +1383,11 @@ func (s *Service) GetFeatureStatus(ctx context.Context, viewer Viewer) (FeatureS
 		// The account's own permission is left to the caller, which reads
 		// it for the request capability anyway.
 		status.WatchlistRequests = settings.WatchlistRequests && viewer.UserID != 0 && s.watchlistAutoRequest(ctx, viewer)
+		if settings.qualityChoiceOn() && viewer.UserID != 0 {
+			// The server's answer, not the client's guess: the viewer's own
+			// ceiling decides whether 4K is on offer.
+			status.QualityChoice = s.viewerMay4K(ctx, viewer)
+		}
 		if status.ProfileRequestsBlocked, err = s.profileRequestsBlocked(ctx, viewer); err != nil {
 			return FeatureStatus{}, err
 		}
@@ -1360,15 +1395,64 @@ func (s *Service) GetFeatureStatus(ctx context.Context, viewer Viewer) (FeatureS
 	return status, nil
 }
 
+// qualityChoiceOn reports that requests are made for one chosen quality: the
+// choice setting is on and force_dual_quality, which asks for both copies for
+// everyone, is not.
+func (s Settings) qualityChoiceOn() bool {
+	return s.QualityChoice && !s.ForceDualQuality
+}
+
+// viewerMay4K reports whether the viewer's playback ceiling allows 4K. A
+// failed lookup answers false: 4K is never offered on a guess.
+func (s *Service) viewerMay4K(ctx context.Context, viewer Viewer) bool {
+	ceiling, resolved := s.requesterCeiling(ctx, viewer.UserID, viewer.ProfileID)
+	return resolved && access.QualityAllowed(access.PlaybackQuality4K, ceiling)
+}
+
+// resolveRequestQuality decides the quality stored on a new request. With the
+// choice off (or force_dual_quality on) no quality is stored and the request
+// follows today's rules, and a client that names one is refused rather than
+// ignored. With it on, a request always stores exactly one: the one asked for,
+// or 1080p when none was (watchlist adds, older clients). 2160p is refused,
+// never downgraded, unless the viewer's ceiling allows 4K. settings are the
+// ones the create already loaded to check requests are on.
+func (s *Service) resolveRequestQuality(ctx context.Context, viewer Viewer, settings Settings, asked Quality) (Quality, error) {
+	if !settings.qualityChoiceOn() {
+		if asked != "" {
+			return "", &ValidationError{FieldErrors: map[string]string{"quality": "Choosing a quality is not turned on for this server."}}
+		}
+		return "", nil
+	}
+	switch asked {
+	case "":
+		return Quality1080p, nil
+	case Quality1080p:
+		return Quality1080p, nil
+	case Quality2160p:
+		if !s.viewerMay4K(ctx, viewer) {
+			return "", &ValidationError{FieldErrors: map[string]string{"quality": "This account cannot request 4K."}}
+		}
+		return Quality2160p, nil
+	}
+	return "", &ValidationError{FieldErrors: map[string]string{"quality": "Quality must be 1080p or 2160p."}}
+}
+
 func (s *Service) ensureRequestsEnabled(ctx context.Context) error {
+	_, err := s.enabledSettings(ctx)
+	return err
+}
+
+// enabledSettings loads the request settings and answers ErrRequestsDisabled
+// when requests are off, for a caller that needs the settings as well.
+func (s *Service) enabledSettings(ctx context.Context) (Settings, error) {
 	settings, err := s.store.GetSettings(ctx)
 	if err != nil {
-		return err
+		return Settings{}, err
 	}
 	if !settings.RequestsEnabled {
-		return ErrRequestsDisabled
+		return Settings{}, ErrRequestsDisabled
 	}
-	return nil
+	return settings, nil
 }
 
 // ensureViewerRequestsAllowed enforces the viewer's resolved requests gate:
@@ -2375,7 +2459,9 @@ func (s *Service) submitClaimed(ctx context.Context, req Request, actor Viewer, 
 		}
 	}
 	allowed, resolved := s.allowedQualities(ctx, req, fc.settings)
-	if !fc.settings.ForceDualQuality {
+	if !fc.settings.ForceDualQuality && !req.choseQuality(fc.settings) {
+		// A chosen quality is never dropped here: if the server cannot make
+		// it, the request fails visibly instead of finishing with no copy.
 		allowed = filterUnconfiguredOptionalQualities(allowed, conns)
 	}
 	plan, done, err := s.planSubmission(ctx, req, actor, allowed, resolved && !s.skippedRouterConnection(ctx, fc, req.MediaType))
@@ -2405,13 +2491,26 @@ func (s *Service) submitRouted(ctx context.Context, req Request, actor Viewer, f
 	}
 	allowed, resolved := s.allowedQualities(ctx, req, fc.settings)
 	decisions := decideRoutes(routes, req, allowed)
+	if req.choseQuality(fc.settings) {
+		// A chosen quality is never dropped: a rule that skips it fails the
+		// request visibly instead of leaving it approved with no target.
+		for _, q := range allowed {
+			if decision, routed := decisions[q]; routed && decision.Skip {
+				label := "1080p"
+				if q == Quality2160p {
+					label = "4K"
+				}
+				return s.markSubmissionFailed(ctx, req, actor, errors.New("a routing rule skips "+label+" for this title"))
+			}
+		}
+	}
 	allowed = slices.DeleteFunc(allowed, func(q Quality) bool {
 		decision, routed := decisions[q]
 		switch {
 		case routed && decision.Skip:
 			// A matching route skips the tier: no copy, even with force-dual.
 			return true
-		case !routed && q == Quality2160p && !fc.settings.ForceDualQuality:
+		case !routed && q == Quality2160p && !fc.settings.ForceDualQuality && !req.choseQuality(fc.settings):
 			// No route gives this title a 4K destination: it does not get a
 			// 4K copy, the same as when no 4K server is configured.
 			return true
@@ -2759,6 +2858,7 @@ func (s *Service) recordTargets(ctx context.Context, req Request, actor Viewer, 
 			IntegrationID: rt.ConnectionID, IntegrationKind: connKind[rt.ConnectionID],
 			Quality: rt.Quality, IsAnime: req.IsAnime, Status: status,
 			ExternalID: rt.ExternalID, ExternalStatus: rt.ExternalStatus, LastError: message,
+			Wording: liveWording(status, rt.Wording),
 			RouteID: decision.RouteID, RouteName: decision.RouteName,
 		})
 	}
@@ -3105,6 +3205,13 @@ func (s *Service) applyTargetStatuses(ctx context.Context, check *completionChec
 				return reconcileUnchanged, err
 			}
 		}
+		if (status == StatusQueued || status == StatusDownloading) && st.Wording != target.Wording {
+			// Wording follows what the plugin says now: it changes when it
+			// does, and clears when the plugin stops sending it.
+			if err := s.store.UpdateTargetWording(ctx, target.ID, st.Wording); err != nil {
+				return reconcileUnchanged, err
+			}
+		}
 		if (status == StatusQueued || status == StatusDownloading) && (st.Progress != nil || target.Download != nil) {
 			if err := s.store.UpdateTargetDownload(ctx, target.ID, st.Progress); err != nil {
 				return reconcileUnchanged, err
@@ -3120,6 +3227,15 @@ func (s *Service) applyTargetStatuses(ctx context.Context, check *completionChec
 		}
 	}
 	return change, check.err
+}
+
+// liveWording is the wording to record for a target in the given status: the
+// plugin's while the target is queued or downloading, none once it is finished.
+func liveWording(status Status, w StatusWording) StatusWording {
+	if status == StatusQueued || status == StatusDownloading {
+		return w
+	}
+	return StatusWording{}
 }
 
 // mergeReconcileChange folds a target's new status into a pass's change: a

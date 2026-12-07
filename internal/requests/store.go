@@ -27,9 +27,11 @@ type Store interface {
 	ListReconciliationCandidates(ctx context.Context, limit int) ([]*Request, error)
 	ListLibraryWaitCandidates(ctx context.Context, limit int) ([]*Request, error)
 	// ListDownloadingRequests returns active requests with a downloading
-	// target that has download progress, for the download refresh pass, the
-	// least recently asked about first. Targets without progress are ignored.
-	ListDownloadingRequests(ctx context.Context, limit int) ([]*Request, error)
+	// target that has download progress, or a queued target sent after
+	// queuedSince (Target.QueuedAt), for the download refresh pass, the least
+	// recently asked about first. A downloading target without progress and a
+	// queued one sent earlier are ignored.
+	ListDownloadingRequests(ctx context.Context, limit int, queuedSince time.Time) ([]*Request, error)
 	// ListFulfilledUnnotified returns completed requests whose fulfillment
 	// notification has not fired yet (presence-gated notify pass).
 	ListFulfilledUnnotified(ctx context.Context, limit int) ([]*Request, error)
@@ -132,14 +134,20 @@ type Store interface {
 	DeleteTarget(ctx context.Context, requestID string, id int64, leaseUntil time.Time) error
 	// UpdateTargetStatus writes only a queued or downloading target, and
 	// answers ErrInvalidState for one that already completed or failed. It
-	// also clears the target's download progress when it completes or fails.
+	// also clears the target's download progress and plugin wording when it
+	// completes or fails.
 	UpdateTargetStatus(ctx context.Context, targetID int64, status Status, externalID, externalStatus, lastErr string, actor Viewer) (*Request, error)
 	// UpdateTargetDownload stores a target's download progress, or clears it
 	// when progress is nil, only while the target is queued or downloading. It
 	// leaves updated_at, the request aggregate and the request's history alone.
 	UpdateTargetDownload(ctx context.Context, targetID int64, progress *DownloadProgress) error
-	// MarkTargetDownloadChecked records that a pass asked about a target
-	// with progress and got no status back, without changing the progress.
+	// UpdateTargetWording stores a queued or downloading target's plugin
+	// wording, or clears it when empty. Like UpdateTargetDownload, it leaves
+	// updated_at, the request aggregate and the request's history alone.
+	UpdateTargetWording(ctx context.Context, targetID int64, wording StatusWording) error
+	// MarkTargetDownloadChecked records that a pass asked about a queued or
+	// downloading target, with progress or not, without changing the
+	// progress. A target no longer queued or downloading is not written.
 	MarkTargetDownloadChecked(ctx context.Context, targetID int64) error
 	// UpdateTargetExternalStatus records the raw status a queued or
 	// downloading target's server reported when the target's own status did

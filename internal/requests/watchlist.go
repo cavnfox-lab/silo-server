@@ -545,7 +545,8 @@ func (s *Service) WatchlistRequestStates(ctx context.Context, viewer Viewer, tit
 	}
 	for id, key := range downloading {
 		state := out[key]
-		state.Download = (&Request{Targets: targets[id]}).Download()
+		live := &Request{Targets: targets[id]}
+		state.Download, state.Wording = live.Download(), live.Wording()
 		out[key] = state
 	}
 	return out, nil

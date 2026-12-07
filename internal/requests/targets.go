@@ -13,12 +13,16 @@ const targetColumns = `t.id, t.request_id, t.integration_id, t.integration_kind,
 	COALESCE(ri.name, ''), t.quality, t.is_anime, t.external_id, t.external_status,
 	t.status, t.last_error, t.created_at, t.updated_at, COALESCE(t.route_id, ''), t.route_name,
 	t.download_phase, t.download_bytes_total, t.download_bytes_left, t.download_eta,
-	t.download_count, t.download_updated_at`
+	t.download_count, t.download_updated_at, t.wording_label, t.wording_detail, t.queued_at`
 
 // clearTargetDownload empties a target's download progress columns.
 const clearTargetDownload = `download_phase = NULL, download_bytes_total = NULL,
 	download_bytes_left = NULL, download_eta = NULL, download_count = NULL,
 	download_updated_at = NULL, download_checked_at = NULL`
+
+// clearTargetWording empties a target's plugin wording. A target that finishes
+// keeps none: Silo's own words describe it from then on.
+const clearTargetWording = `wording_label = '', wording_detail = ''`
 
 // aggregateStatus derives a request's status/outcome from its targets.
 func aggregateStatus(targets []Target) (Status, Outcome) {
@@ -64,15 +68,19 @@ func scanTarget(row requestScanner) (Target, error) {
 	var integrationID, downloadPhase *string
 	var bytesTotal, bytesLeft *int64
 	var downloadCount *int
-	var downloadETA, downloadUpdatedAt *time.Time
+	var downloadETA, downloadUpdatedAt, queuedAt *time.Time
 	if err := row.Scan(&t.ID, &t.RequestID, &integrationID, &t.IntegrationKind,
 		&t.InstanceName, &t.Quality, &t.IsAnime, &t.ExternalID, &t.ExternalStatus,
 		&t.Status, &t.LastError, &t.CreatedAt, &t.UpdatedAt, &t.RouteID, &t.RouteName,
-		&downloadPhase, &bytesTotal, &bytesLeft, &downloadETA, &downloadCount, &downloadUpdatedAt); err != nil {
+		&downloadPhase, &bytesTotal, &bytesLeft, &downloadETA, &downloadCount, &downloadUpdatedAt,
+		&t.Wording.Label, &t.Wording.Detail, &queuedAt); err != nil {
 		return Target{}, err
 	}
 	if integrationID != nil {
 		t.IntegrationID = *integrationID
+	}
+	if queuedAt != nil {
+		t.QueuedAt = *queuedAt
 	}
 	if downloadPhase != nil {
 		d := &DownloadProgress{Phase: DownloadPhase(*downloadPhase), EstimatedCompletion: downloadETA}
@@ -152,11 +160,14 @@ func insertTarget(ctx context.Context, exec requestExecutor, t Target) (Target, 
 	row := exec.QueryRow(ctx, `
 		INSERT INTO media_request_targets
 			(request_id, integration_id, integration_kind, quality, is_anime,
-			 external_id, external_status, status, last_error, updated_at, route_id, route_name)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), $10, $11)
+			 external_id, external_status, status, last_error, updated_at, route_id, route_name,
+			 wording_label, wording_detail, queued_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), $10, $11, $12, $13,
+			CASE WHEN $8::text = 'queued' THEN now() END)
 		RETURNING id`,
 		t.RequestID, integrationID, t.IntegrationKind, t.Quality, t.IsAnime,
-		t.ExternalID, t.ExternalStatus, t.Status, t.LastError, routeID, t.RouteName)
+		t.ExternalID, t.ExternalStatus, t.Status, t.LastError, routeID, t.RouteName,
+		t.Wording.Label, t.Wording.Detail)
 	if err := row.Scan(&t.ID); err != nil {
 		return Target{}, fmt.Errorf("create target: %w", err)
 	}
@@ -285,7 +296,7 @@ func (r *Repository) UpdateTargetStatus(ctx context.Context, targetID int64, sta
 		return nil, fmt.Errorf("update target: %w", err)
 	}
 	if status == StatusCompleted || status == StatusFailed {
-		if _, err := tx.Exec(ctx, `UPDATE media_request_targets SET `+clearTargetDownload+` WHERE id = $1`, targetID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE media_request_targets SET `+clearTargetDownload+`, `+clearTargetWording+` WHERE id = $1`, targetID); err != nil {
 			return nil, fmt.Errorf("clear target download progress: %w", err)
 		}
 	}
@@ -326,15 +337,32 @@ func (r *Repository) UpdateTargetDownload(ctx context.Context, targetID int64, p
 	return nil
 }
 
+// UpdateTargetWording stores the wording a target's plugin last sent, or
+// clears it when the wording is empty, only while the target is queued or
+// downloading and only when it differs from what is stored. Like
+// UpdateTargetDownload it leaves updated_at, the request aggregate and the
+// request's history alone.
+func (r *Repository) UpdateTargetWording(ctx context.Context, targetID int64, wording StatusWording) error {
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE media_request_targets SET wording_label = $2, wording_detail = $3
+		WHERE id = $1 AND status IN ('queued', 'downloading')
+		  AND (wording_label <> $2 OR wording_detail <> $3)`, targetID, wording.Label, wording.Detail); err != nil {
+		return fmt.Errorf("update target wording: %w", err)
+	}
+	return nil
+}
+
 // MarkTargetDownloadChecked records that a pass asked about a target's
 // download without getting its status back. It moves the target to the back
 // of the download refresh rotation and leaves the progress, and when it was
-// last heard from, alone. A target without progress, or no longer queued or
-// downloading, is not written.
+// last heard from, alone. A target no longer queued or downloading is not
+// written. A queued target is stamped even without progress: the refresh pass
+// polls a recently queued target for its first progress, and the stamp moves it
+// back in the rotation.
 func (r *Repository) MarkTargetDownloadChecked(ctx context.Context, targetID int64) error {
 	if _, err := r.pool.Exec(ctx, `
 		UPDATE media_request_targets SET download_checked_at = now()
-		WHERE id = $1 AND status IN ('queued', 'downloading') AND download_phase IS NOT NULL`, targetID); err != nil {
+		WHERE id = $1 AND status IN ('queued', 'downloading')`, targetID); err != nil {
 		return fmt.Errorf("mark target download checked: %w", err)
 	}
 	return nil

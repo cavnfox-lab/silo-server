@@ -43,7 +43,7 @@ import {
 import { RoutePreviewResult } from "@/pages/admin-settings/RequestRoutePreview";
 import { requestRouterInstallations } from "@/pages/admin-settings/requestServerModel";
 import { RequestActionButtons, type RequestQueueActionHandlers } from "./RequestActionButtons";
-import { RequestPoster, RequestStateSummary, TargetStatusBadge } from "./queueParts";
+import { RequestPoster, RequestStateSummary, TargetStatusBadge, TargetWording } from "./queueParts";
 import { formatRequestEventType, requestQueueView, targetServerName } from "./requestQueueModel";
 
 const SEPARATOR = " · ";
@@ -306,6 +306,7 @@ function TargetRows({ target }: { target: NonNullable<MediaRequest["targets"]>[n
         <TableCell>
           <div className="flex flex-col items-start gap-0.5">
             <TargetStatusBadge target={target} />
+            <TargetWording target={target} />
             {target.external_status ? (
               <span className="text-muted-foreground text-xs">{target.external_status}</span>
             ) : null}
