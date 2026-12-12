@@ -384,6 +384,11 @@ func forwardedRequestHeaders(headers http.Header) map[string]string {
 		"user-agent":        {},
 		"origin":            {},
 		"referer":           {},
+		// Webhook signatures, so a public route can verify who sent the
+		// call. Discord signs every interaction with these two and refuses
+		// an endpoint that cannot check them.
+		"x-signature-ed25519":   {},
+		"x-signature-timestamp": {},
 	}
 	values := make(map[string]string, len(headers))
 	for key, headerValues := range headers {
