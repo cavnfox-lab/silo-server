@@ -207,3 +207,66 @@ func TestUnansweredTargetWordingClearsWhenProgressGoesStale(t *testing.T) {
 		})
 	}
 }
+
+type fakeRouterClient struct {
+	lastReq        *pluginv1.FulfillRequest
+	lastCheckReq   *pluginv1.CheckStatusRequest
+	statuses       []*pluginv1.TargetStatus
+	optionsByField map[string]*pluginv1.ConfigOptionList
+	validateResp   *pluginv1.ValidateResponse
+	// fulfilled, when set, replaces Fulfill's one canned target.
+	fulfilled []*pluginv1.FulfillmentTarget
+}
+
+func (f *fakeRouterClient) Fulfill(_ context.Context, req *pluginv1.FulfillRequest) (*pluginv1.FulfillResponse, error) {
+	f.lastReq = req
+	if f.fulfilled != nil {
+		return &pluginv1.FulfillResponse{Targets: f.fulfilled}, nil
+	}
+	return &pluginv1.FulfillResponse{Targets: []*pluginv1.FulfillmentTarget{
+		{Quality: "1080p", ConnectionId: "c1", ExternalId: "7", Status: "queued"},
+	}}, nil
+}
+func (f *fakeRouterClient) CheckStatus(_ context.Context, req *pluginv1.CheckStatusRequest) (*pluginv1.CheckStatusResponse, error) {
+	f.lastCheckReq = req
+	return &pluginv1.CheckStatusResponse{Statuses: f.statuses}, nil
+}
+func (f *fakeRouterClient) ListConfigOptions(context.Context, *pluginv1.ListConfigOptionsRequest) (*pluginv1.ListConfigOptionsResponse, error) {
+	return &pluginv1.ListConfigOptionsResponse{OptionsByField: f.optionsByField}, nil
+}
+func (f *fakeRouterClient) TestConnection(context.Context, *pluginv1.TestConnectionRequest) (*pluginv1.TestConnectionResponse, error) {
+	return &pluginv1.TestConnectionResponse{Ok: true}, nil
+}
+func (f *fakeRouterClient) Validate(context.Context, *pluginv1.ValidateRequest) (*pluginv1.ValidateResponse, error) {
+	return f.validateResp, nil
+}
+
+type fakeRouterResolver struct{ c RouterClient }
+
+func (r fakeRouterResolver) RequestRouterClient(context.Context, int, string) (RouterClient, error) {
+	return r.c, nil
+}
+
+// seedDownloadTarget stores an active request with one target on connection.
+func seedDownloadTarget(t *testing.T, store *fakeStore, requestID, connection string, quality Quality, status Status, download *DownloadProgress) Target {
+	t.Helper()
+	if store.requests[requestID] == nil {
+		store.requests[requestID] = &Request{ID: requestID, MediaType: MediaTypeMovie, TMDBID: 550, Status: status, Outcome: OutcomeActive}
+	}
+	target, err := store.CreateTarget(context.Background(), Target{
+		RequestID: requestID, IntegrationID: connection, Quality: quality, Status: status, ExternalID: "123", Download: download,
+	})
+	if err != nil {
+		t.Fatalf("seed target: %v", err)
+	}
+	return target
+}
+
+func onlyTarget(t *testing.T, store *fakeStore, requestID string) Target {
+	t.Helper()
+	targets, _ := store.ListTargets(context.Background(), requestID)
+	if len(targets) != 1 {
+		t.Fatalf("targets = %+v, want one", targets)
+	}
+	return targets[0]
+}
