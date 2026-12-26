@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 func qualityChoiceStore(choice, forceDual bool) *fakeStore {
