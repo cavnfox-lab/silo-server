@@ -41,7 +41,6 @@ jobs:
           set -euo pipefail
           {
             echo "VERSION=lab-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
-            echo "BASE_TAG=${GITHUB_SHA}-base"
             echo "BUILT_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           } >> "$GITHUB_ENV"
 
@@ -55,39 +54,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The base image: the Silo binary, web app, FFmpeg and GPU runtimes
-      # (the root Dockerfile), as upstream's trusted-linux-build does.
-      - name: Build and push the base image
+      # The image the server runs: the root Dockerfile's `omnibus` target (Silo
+      # plus PostgreSQL and the optional services), as upstream's docker.yml.
+      - name: Build and push the server image
+        id: omnibus
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
+          target: omnibus
           platforms: linux/amd64
           push: true
           pull: true
-          no-cache-filters: runtime
           build-args: |
             BUILD_REVISION=${{ github.sha }}
             BUILD_DIRTY=false
             BUILD_NUMBER=${{ github.run_number }}
             BUILD_DATE=${{ env.BUILT_AT }}
-          tags: ${{ env.IMAGE }}:${{ env.BASE_TAG }}
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-linux-amd64
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-linux-amd64,mode=max,image-manifest=true,oci-mediatypes=true
-
-      # The image the server runs: the base plus PostgreSQL and the optional
-      # services (omnibus/Dockerfile), built on this commit's base. No layer
-      # cache, as upstream: every layer sits on a base that changes each build.
-      - name: Build and push the server image
-        id: omnibus
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ./omnibus
-          file: ./omnibus/Dockerfile
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            SILO_IMAGE=${{ env.IMAGE }}:${{ env.BASE_TAG }}
           labels: |
             org.opencontainers.image.created=${{ env.BUILT_AT }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -95,6 +78,8 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ env.VERSION }}
             ${{ env.IMAGE }}:homelab
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-linux-amd64
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-linux-amd64,mode=max,image-manifest=true,oci-mediatypes=true
 
       - name: Say what was built
         run: |
