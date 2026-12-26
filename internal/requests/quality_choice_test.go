@@ -248,3 +248,10 @@ func TestSubmitRoutedStored4KFallsBackWhenCeilingDropped(t *testing.T) {
 		t.Fatalf("stored quality = %q, want it left as chosen", store.requests["r1"].Quality)
 	}
 }
+
+// failingCeiling is an entitlement resolver whose lookup always errors.
+type failingCeiling struct{}
+
+func (failingCeiling) MaxPlaybackQuality(context.Context, int, string) (string, error) {
+	return "", errors.New("entitlement lookup failed")
+}
