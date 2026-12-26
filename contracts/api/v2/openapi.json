@@ -60143,6 +60143,13 @@
             ],
             "type": "string"
           },
+          "quality": {
+            "description": "The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it",
+            "examples": [
+              "1080p"
+            ],
+            "type": "string"
+          },
           "requested_by_app": {
             "description": "The approved name of the third-party app that requested this title. Present only for connected app requests. The name does not identify a verified developer.",
             "type": "string"
@@ -60235,23 +60242,16 @@
             "patternDescription": "a non-zero RFC 3339 instant",
             "type": "string"
           },
+          "wording": {
+            "$ref": "#/components/schemas/RequestWording",
+            "description": "The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it"
+          },
           "year": {
             "examples": [
               1995
             ],
             "format": "int64",
             "type": "integer"
-          },
-          "quality": {
-            "description": "The one quality the requester chose (1080p or 2160p); absent on requests made without a choice, which are fulfilled in 1080p plus 4K when the requester may have it",
-            "examples": [
-              "1080p"
-            ],
-            "type": "string"
-          },
-          "wording": {
-            "$ref": "#/components/schemas/RequestWording",
-            "description": "The plugin's own words to show in place of the generic processing state, taken from a downloading target before a queued one. Absent when no queued or downloading target carries any, and always absent for a finished, declined or failed request: those keep Silo's own words. Live download progress, when present, is shown ahead of it"
           }
         },
         "required": [
@@ -60327,6 +60327,17 @@
             "description": "TMDB image path",
             "type": "string"
           },
+          "quality": {
+            "description": "The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)",
+            "enum": [
+              "1080p",
+              "2160p"
+            ],
+            "examples": [
+              "1080p"
+            ],
+            "type": "string"
+          },
           "seasons": {
             "description": "Series only: the season numbers to request, starting at 1 (a season below 1 is refused). Omitted: every aired season not yet complete in the library",
             "examples": [
@@ -60370,17 +60381,6 @@
             ],
             "format": "int64",
             "type": "integer"
-          },
-          "quality": {
-            "description": "The one quality to request. Send it only while getRequestStatus reports quality_choice true for the viewer; the server refuses it (422) while the choice is off, and refuses 2160p for an account whose playback ceiling does not allow 4K. Omitted: 1080p when the server lets requesters choose, otherwise the server decides as it always has (1080p, plus 4K when the account may have it)",
-            "enum": [
-              "1080p",
-              "2160p"
-            ],
-            "examples": [
-              "1080p"
-            ],
-            "type": "string"
           }
         },
         "required": [
@@ -72566,6 +72566,31 @@
           "status",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "RequestWording": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "description": "A longer explanation, at most 140 characters, one line; show it as secondary text",
+            "examples": [
+              "Looking for a release"
+            ],
+            "maxLength": 140,
+            "type": "string"
+          },
+          "label": {
+            "description": "A short label, at most 24 characters, one line",
+            "examples": [
+              "Searching"
+            ],
+            "maxLength": 24,
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
         ],
         "type": "object"
       },
@@ -85701,31 +85726,6 @@
           "max_body_bytes",
           "revision",
           "state"
-        ],
-        "type": "object"
-      },
-      "RequestWording": {
-        "additionalProperties": false,
-        "properties": {
-          "detail": {
-            "description": "A longer explanation, at most 140 characters, one line; show it as secondary text",
-            "examples": [
-              "Looking for a release"
-            ],
-            "maxLength": 140,
-            "type": "string"
-          },
-          "label": {
-            "description": "A short label, at most 24 characters, one line",
-            "examples": [
-              "Searching"
-            ],
-            "maxLength": 24,
-            "type": "string"
-          }
-        },
-        "required": [
-          "label"
         ],
         "type": "object"
       }
