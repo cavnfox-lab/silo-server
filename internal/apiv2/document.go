@@ -26,6 +26,9 @@ const (
 	extPermission     = "x-silo-permission"
 	extDemoRestricted = "x-silo-demo-restricted"
 	extServiceBacked  = "x-silo-service-backed"
+	// extCapabilityFor lists the operations whose action a capability
+	// read's permission answer describes (Operation.CapabilityFor).
+	extCapabilityFor = "x-silo-capability-for"
 	// extGuarded, extConditional and extCreateOnly record the
 	// optimistic-concurrency declarations so a reader of the document can
 	// enumerate the operations that require If-Match, honor If-None-Match on
@@ -95,6 +98,9 @@ func documentDeclaration(op *Operation, input reflect.Type) {
 	if op.ServiceBacked {
 		op.Extensions[extServiceBacked] = true
 	}
+	if len(op.CapabilityFor) > 0 {
+		op.Extensions[extCapabilityFor] = op.CapabilityFor
+	}
 	if op.Guarded {
 		op.Extensions[extGuarded] = true
 		op.Parameters = append(op.Parameters, ifMatchParam())
@@ -129,7 +135,7 @@ func documentDeclaration(op *Operation, input reflect.Type) {
 	}
 	hasBody := declaresBody(input)
 	hasPath := strings.Contains(op.Path, "{")
-	for _, status := range ImpliedStatuses(op.Class, op.DemoRestricted, op.ServiceBacked, hasBody, hasPath, op.Guarded, op.Conditional, op.CreateOnly, op.RateLimitBucket != "") {
+	for _, status := range ImpliedStatuses(op.Class, op.DemoRestricted || op.Origins.mayRefuse(), op.ServiceBacked, hasBody, hasPath, op.Guarded, op.Conditional, op.CreateOnly, op.RateLimitBucket != "") {
 		if status < http.StatusBadRequest {
 			// 304 is a success shape, documented with its headers by
 			// documentConcurrencyResponses, not a problem.
@@ -279,8 +285,12 @@ func documentConcurrencyResponses(oapi *huma.OpenAPI, op Operation) {
 		return
 	}
 	etag := func() *huma.Header {
+		desc := "The strong, opaque validator of the representation; send it back in If-Match on a guarded mutation or If-None-Match on a conditional read."
+		if op.WeakValidator {
+			desc = "The weak, opaque validator of the representation; send it back in If-None-Match to revalidate. If-Match compares strongly and never matches a weak tag, so only If-Match: * passes."
+		}
 		return &huma.Header{
-			Description: "The strong, opaque validator of the representation; send it back in If-Match on a guarded mutation or If-None-Match on a conditional read.",
+			Description: desc,
 			Schema:      &huma.Schema{Type: "string"},
 		}
 	}
@@ -452,7 +462,7 @@ func resolvesProfile(class Class) bool {
 // X-Profile-Id before the handler runs); a service-backed handler adds 503
 // (its service is not wired); every gated class adds 401, 429 and 503 (a
 // gate the wiring lacks fails closed); an operation naming a rate-limit
-// bucket adds 429 on any class, public included (gateChain runs its
+// bucket adds 429 on any class, public included (buildGateChain runs its
 // limiter); a class that resolves a profile or a demo-restricted mutation
 // adds 403; a guarded mutation adds 412 and 428; a conditional read adds
 // 304; a create-only PUT adds 412. Statuses an operation produces on its own
@@ -554,6 +564,29 @@ func registerAll(reg *Registry) {
 	registerWatchTogetherMemberState(reg)
 	registerWatchTogetherPicker(reg)
 	registerWatchTogetherCapabilities(reg)
+	registerTVCapabilities(reg)
+	registerAdminTVSettings(reg)
+	registerTVCollections(reg)
+	registerTVGroups(reg)
+	registerTVChannels(reg)
+	registerTVGuide(reg)
+	registerTVOnNow(reg)
+	registerTVPrograms(reg)
+	registerTVTune(reg)
+	registerTVLive(reg)
+	registerTVLiveDelivery(reg)
+	registerTVChannelLogos(reg)
+	registerTVProgramImages(reg)
+	registerTVFavorites(reg)
+	registerTVHomeRows(reg)
+	registerTVHiddenCollections(reg)
+	registerAdminTVChannels(reg)
+	registerAdminTVSchedule(reg)
+	registerAdminTVCollections(reg)
+	registerAdminTVAccess(reg)
+	registerAdminTVSchedulePreview(reg)
+	registerAdminTVBuilder(reg)
+	registerAdminTVLive(reg)
 	registerWatchTogetherCreate(reg)
 	registerWatchTogetherSocket(reg)
 	registerOrderedAndroidPush(reg)
@@ -578,6 +611,9 @@ func registerAll(reg *Registry) {
 	registerOAuthHandshakes(reg)
 	registerAuthSessions(reg)
 	registerDeviceLogin(reg)
+	registerDevicePreapprovals(reg)
+	registerAppKeys(reg)
+	registerAdminAppKeys(reg)
 	registerAdminUsers(reg)
 	registerAdminPlaybackHistory(reg)
 	registerAdminAccounts(reg)
@@ -606,6 +642,7 @@ func registerAll(reg *Registry) {
 	registerAdminAccountSettings(reg)
 	registerAdminProfileSections(reg)
 	registerAdminProfiles(reg)
+	registerAdminProfileSetEdits(reg)
 	registerAdminProfileCatalog(reg)
 	registerAdminAccessGroups(reg)
 	registerPreferences(reg)
@@ -627,6 +664,7 @@ func registerAll(reg *Registry) {
 	registerAdminSections(reg)
 	registerAdminPolicy(reg)
 	registerAdminTasks(reg)
+	registerAdminSubtitleJobs(reg)
 	registerAdminSystem(reg)
 	registerAdminHardwareAcceleration(reg)
 	registerAdminPluginRepositories(reg)
@@ -642,6 +680,7 @@ func registerAll(reg *Registry) {
 	registerAdminTelemetryParity(reg)
 	registerAdminSettingsInspection(reg)
 	registerAdminSettingsWrite(reg)
+	registerAdminSignInRisk(reg)
 	registerAdminSettingsChecks(reg)
 	registerChatGPT(reg)
 	registerAdminAIProviders(reg)
@@ -669,10 +708,12 @@ func registerAll(reg *Registry) {
 	registerAdminNodeDrain(reg)
 	registerAdminNodeReload(reg)
 	registerAdminNodeKey(reg)
+	registerNodePairings(reg)
 	registerAdminNodeConfiguration(reg)
 	registerAdminServerStatus(reg)
 	registerAdminBrandingAssets(reg)
 	registerOverlayImages(reg)
+	registerAdminOverlays(reg)
 	registerAdminJellyfinCompatWeb(reg)
 	registerAdminServerRestart(reg)
 	registerAdminEmailTest(reg)
@@ -708,6 +749,7 @@ func registerAll(reg *Registry) {
 	registerAdminCatalogPeople(reg)
 	registerAdminCatalogTranslation(reg)
 	registerAdminCatalogItemMetadata(reg)
+	registerCatalogCustomTags(reg)
 	registerAdminEpisodeOrder(reg)
 	registerAdminCustomSeasons(reg)
 	registerAdminCatalogIntro(reg)
@@ -737,8 +779,10 @@ func registerAll(reg *Registry) {
 	registerPlayback(reg)
 	registerPlaybackConnection(reg)
 	registerPlaybackDelivery(reg)
+	registerSubtitleFonts(reg)
 	registerPlaybackBandwidthProbe(reg)
 	registerProfiles(reg)
+	registerProfileSet(reg)
 	registerEbookAnnotations(reg)
 	registerDownloadRegistry(reg)
 	registerDownloadDelivery(reg)
@@ -779,15 +823,18 @@ func registerAll(reg *Registry) {
 	registerAdminPlaybackCommands(reg)
 	registerAdminPlaybackTerminate(reg)
 	registerAdminNodeSessions(reg)
+	registerAdminMediaTransfers(reg)
 	registerUserLibraries(reg)
 	registerPolicyCapability(reg)
 	registerArtwork(reg)
+	registerPresetAvatars(reg)
 	registerItemPosters(reg)
 	registerAdminRequestPoster(reg)
 	registerBranding(reg)
 	registerAdminInviteCodes(reg)
 	registerInvitations(reg)
 	registerPasswordResets(reg)
+	registerSignInLinks(reg)
 	registerWebhookSync(reg)
 	registerWebhookReceiver(reg)
 	registerOnboarding(reg)
@@ -796,6 +843,7 @@ func registerAll(reg *Registry) {
 	registerWatchlist(reg)
 	registerWatchlistTitles(reg)
 	registerWatch(reg)
+	registerWatchCompanion(reg)
 	registerWatchTrickplay(reg)
 	registerAdminTrickplay(reg)
 	registerOpenAPIDocument(reg)

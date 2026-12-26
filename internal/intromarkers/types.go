@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Silo-Server/silo-server/internal/markers"
 	"github.com/Silo-Server/silo-server/internal/mediasample"
 	"github.com/Silo-Server/silo-server/internal/models"
 )
@@ -33,6 +34,9 @@ const (
 	// ChromaprintAlgorithm as one detector version, so each replaces the other
 	// when a season's anchors come or go.
 	ChromaprintAnchorAlgorithm = "chromaprint:anchor:v5"
+
+	// This season match disproved the file's own chapter and outranks it.
+	ChromaprintRecapAlgorithm = markers.ChromaprintRecapAlgorithm
 
 	// Credits algorithm identifiers. Credits season comparisons are keyed by
 	// CreditsAnalysisConfigHash; bump CreditsBehaviorVersion to re-run them
@@ -256,19 +260,27 @@ type Candidate struct {
 	CodecAudio string
 	// VideoBitDepth is the probed bit depth of the first video stream, zero
 	// when unknown. Hardware decoding on VideoToolbox needs it.
-	VideoBitDepth          int
-	PresentationGroupKey   string
-	EditionKey             string
-	AudioLanguage          string
-	Chapters               []models.MediaChapter
-	ChaptersHash           string
-	SubtitleTracks         []models.SubtitleTrack
-	ExternalSubtitles      []models.ExternalSubtitle
+	VideoBitDepth int
+	EditionKey    string
+	// AudioLanguage is the language the file is grouped by: its own audio's,
+	// or, when that has none, the one groupUntaggedAudio gave it.
+	AudioLanguage string
+	Chapters      []models.MediaChapter
+	ChaptersHash  string
+	// SubtitleInventory lists the file's subtitles for InputSignature
+	// (subtitleInventory).
+	SubtitleInventory      string
 	IntroStart             *float64
 	IntroEnd               *float64
 	IntroMarkersSource     *string
 	IntroMarkersConfidence *float64
 	IntroMarkersAlgorithm  *string
+	IntroMarkersDetectedAt *time.Time
+	// Used to check a chapter against a pair and admit the file to comparison.
+	// Provider times never place or anchor a local marker.
+	ProviderIntros []models.MarkerSegment
+	// The season group sets this hint before the fingerprint cache lookup.
+	recap recapChapter
 	// Credits fields let each marker kind be judged on its own; see
 	// Candidate.marker.
 	CreditsStart             *float64
@@ -282,8 +294,8 @@ type Candidate struct {
 	MarkersSource *string
 }
 
-// expectedFile preserves the identity loaded with the candidate so a completed
-// analysis cannot write markers onto a replacement file.
+// expectedFile preserves the file identity, intro and chapter evidence an
+// analysis read before a concurrent scan or probe can change them.
 func (c Candidate) expectedFile() *models.MediaFile {
 	return &models.MediaFile{
 		ID:             c.FileID,
@@ -296,23 +308,100 @@ func (c Candidate) expectedFile() *models.MediaFile {
 		FileSize:       c.FileSize,
 		FileModifiedAt: c.FileModifiedAt,
 		Duration:       int(c.DurationSeconds),
+		Chapters:       c.Chapters,
+
+		IntroStart:             c.IntroStart,
+		IntroEnd:               c.IntroEnd,
+		IntroMarkersAlgorithm:  c.IntroMarkersAlgorithm,
+		IntroMarkersConfidence: c.IntroMarkersConfidence,
+		IntroMarkersDetectedAt: c.IntroMarkersDetectedAt,
 	}
 }
 
+// AnalysisGroupKey names the files of a season that detection compares with
+// each other: those of one edition and audio language, with the files whose
+// audio has no language (groupUntaggedAudio). A file's presentation
+// group does not split them: the candidate query leaves out the parts of a
+// split episode, and a file with a part in its name but no part total ("The
+// Story, Part 1") counts as a whole episode (scanner's variantPartTotals).
+// The leading "default" keeps the keys stored in season state.
 func (c Candidate) AnalysisGroupKey() string {
-	group := strings.TrimSpace(c.PresentationGroupKey)
-	if group == "" {
-		group = "default"
-	}
 	edition := strings.TrimSpace(c.EditionKey)
 	if edition == "" {
 		edition = "default"
 	}
 	audio := strings.TrimSpace(c.AudioLanguage)
 	if audio == "" {
-		audio = "und"
+		audio = undeterminedLanguage
 	}
-	return strings.Join([]string{group, edition, audio}, "|")
+	return "default|" + edition + "|" + audio
+}
+
+// undeterminedLanguage is the ISO 639 code for audio of unknown language, and
+// the language in the group key of files without one.
+const undeterminedLanguage = "und"
+
+// audioUntagged reports that the file's audio names no language.
+func (c Candidate) audioUntagged() bool {
+	language := strings.TrimSpace(c.AudioLanguage)
+	return language == "" || strings.EqualFold(language, undeterminedLanguage)
+}
+
+// groupUntaggedAudio puts the candidates whose audio has no language in the
+// group of the season's most common one: the language most episodes of their
+// season, library, and edition have, the first by name on a tie. A missing tag
+// says nothing about the audio, and a file left alone for it is compared with
+// nothing. A dub that shares no audio with the group still matches only its own
+// episodes, though its theme counts toward the length usual in the season
+// (usualIntroDuration). Candidates of a season without a language keep a group
+// of their own.
+//
+// season must hold every eligible file of the candidates' seasons, so that a
+// file is in the same group however its analysis started. It may be candidates.
+func groupUntaggedAudio(candidates, season []Candidate) {
+	// Each group of untagged files, with the episodes that have each language.
+	groups := map[seasonGroupID]map[string]map[string]struct{}{}
+	for i := range candidates {
+		if candidates[i].audioUntagged() {
+			groups[untaggedGroupKey(candidates[i])] = map[string]map[string]struct{}{}
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+	for i := range season {
+		if season[i].audioUntagged() {
+			continue
+		}
+		languages, ok := groups[untaggedGroupKey(season[i])]
+		if !ok {
+			continue
+		}
+		language := strings.TrimSpace(season[i].AudioLanguage)
+		if languages[language] == nil {
+			languages[language] = map[string]struct{}{}
+		}
+		languages[language][season[i].EpisodeID] = struct{}{}
+	}
+	for i := range candidates {
+		if !candidates[i].audioUntagged() {
+			continue
+		}
+		common, episodes := "", 0
+		for language, having := range groups[untaggedGroupKey(candidates[i])] {
+			if len(having) > episodes || len(having) == episodes && language < common {
+				common, episodes = language, len(having)
+			}
+		}
+		candidates[i].AudioLanguage = common
+	}
+}
+
+// untaggedGroupKey is the season group candidate would be in without an audio
+// language.
+func untaggedGroupKey(candidate Candidate) seasonGroupID {
+	candidate.AudioLanguage = ""
+	return seasonGroupKey(candidate)
 }
 
 type Segment struct {
@@ -333,6 +422,9 @@ type MarkerPatch struct {
 	Confidence   float64
 	Algorithm    string
 	DetectedAt   time.Time
+
+	ReplaceScannerIntro bool
+	IntroCopySource     *models.MediaFile
 }
 
 // MarkerWithdrawal takes back a file's marker of one kind that local analysis
@@ -382,9 +474,20 @@ const (
 	// extractions failed. It is retried after partialSeasonRetryInterval
 	// even when its inputs have not changed.
 	seasonStatusPartial = "partial"
+	// seasonStatusAttempted is the status of the rows under seasonAttemptHash.
+	seasonStatusAttempted = "attempted"
 
 	partialSeasonRetryInterval = 7 * 24 * time.Hour
 )
+
+// seasonAttemptHash keys, in place of an analysis hash, the row that holds when
+// a scheduled run last started to analyze a season group for kind. It only sets
+// the order of the work (ListEpisodeSeasons, sortGroupJobs). Whether an analysis
+// still stands is decided from the rows under the analysis hashes, which an
+// attempt never touches.
+func seasonAttemptHash(kind markerKind) string {
+	return "attempt:" + kind.String()
+}
 
 // settled reports whether a stored analysis still stands for unchanged
 // inputs at now.
@@ -397,6 +500,12 @@ func (s SeasonState) settled(now time.Time) bool {
 	default:
 		return false
 	}
+}
+
+// standsFor reports whether s, which may be nil, is an analysis that still
+// stands at now for a group whose inputs have signature.
+func (s *SeasonState) standsFor(signature string, now time.Time) bool {
+	return s != nil && s.InputSignature == signature && s.settled(now)
 }
 
 const (
@@ -435,6 +544,9 @@ func (a SilenceRefinementAttempt) sameInputs(other SilenceRefinementAttempt) boo
 }
 
 type RunSummary struct {
+	// failedSeasons are the seasons of the files addFileError noted.
+	failedSeasons map[string]struct{}
+
 	LibrariesScanned            int      `json:"libraries_scanned"`
 	FilesConsidered             int      `json:"files_considered"`
 	SeasonGroupsConsidered      int      `json:"season_groups_considered"`
@@ -458,6 +570,10 @@ type RunSummary struct {
 	// AnchorMarkersWritten counts the ChromaprintMarkersWritten that were
 	// placed from an anchor episode.
 	AnchorMarkersWritten int `json:"anchor_markers_written"`
+	// DisplacedChapterIntrosWithdrawn counts chapter intros cleared because the
+	// season's own comparison found that block at a different placement in the
+	// same file: the chapter list was authored for another cut of the episode.
+	DisplacedChapterIntrosWithdrawn int `json:"displaced_chapter_intros_withdrawn"`
 	// Credits counters. Credits season groups and tail fingerprints are
 	// counted apart from the intro groups and fingerprints above.
 	CreditsSeasonGroupsConsidered int `json:"credits_season_groups_considered"`
@@ -492,4 +608,14 @@ type RunSummary struct {
 	// leave the movies their share of the run's time limit; the rest wait
 	// for the next run.
 	EpisodeBudgetExhausted bool `json:"episode_budget_exhausted"`
+}
+
+// addFileError records an error that left work on c's file undone, so its
+// season has to be checked again by the next run.
+func (s *RunSummary) addFileError(c Candidate, err error) {
+	s.Errors = append(s.Errors, fmt.Sprintf("file %d: %v", c.FileID, err))
+	if s.failedSeasons == nil {
+		s.failedSeasons = map[string]struct{}{}
+	}
+	s.failedSeasons[c.SeasonID] = struct{}{}
 }

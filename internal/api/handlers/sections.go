@@ -347,7 +347,6 @@ type sectionItemResponse struct {
 	Year          int      `json:"year,omitempty"`
 	Runtime       int      `json:"runtime,omitempty"`
 	Genres        []string `json:"genres"`
-	Keywords      []string `json:"keywords"`
 	Studios       []string `json:"studios,omitempty"`
 	Networks      []string `json:"networks,omitempty"`
 	ContentRating string   `json:"content_rating,omitempty"`
@@ -698,8 +697,7 @@ func adminOnlyRecipeError() *APIError {
 // The only next_up row is the one maybeInjectNextUp inserts when a profile's
 // ui.next_up_mode is separate: an added copy showed nothing in the combined
 // mode, where Continue Watching carries next episodes, and repeated that row
-// in the separate mode. A profile may keep saving one it already has, which
-// a bridge import can bring in after 20261018213122_retire_next_up_rows.sql.
+// in the separate mode. A profile may keep saving one it already has.
 func refusesNewRow(sectionType string) bool {
 	return sectionType == string(sections.SectionNextUp)
 }
@@ -1078,6 +1076,8 @@ func filterResolvedSectionsByAccess(resolved []sections.ResolvedSection, filter 
 			out = append(out, section)
 		}
 	}
+	// The hero may have been a row the viewer cannot see.
+	sections.PickHero(out)
 	return out
 }
 
@@ -1680,7 +1680,6 @@ func sectionItemFromMediaItem(item *models.MediaItem) sectionItemResponse {
 		Year:                   item.Year,
 		Runtime:                item.Runtime,
 		Genres:                 item.Genres,
-		Keywords:               item.Keywords,
 		Studios:                item.Studios,
 		Networks:               item.Networks,
 		ContentRating:          item.ContentRating,
@@ -1706,9 +1705,6 @@ func sectionItemFromMediaItem(item *models.MediaItem) sectionItemResponse {
 	}
 	if resp.Genres == nil {
 		resp.Genres = []string{}
-	}
-	if resp.Keywords == nil {
-		resp.Keywords = []string{}
 	}
 	if item.Type == itemTypeEpisode && item.EpisodeLabels != "" && item.ReleaseDate != nil {
 		// An episode catalog row's release date is its air date. Rows from

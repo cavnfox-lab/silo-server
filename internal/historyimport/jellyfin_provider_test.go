@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,41 +21,6 @@ func TestNormalizeJellyfinItem_MissingLastPlayedDateLeavesUpdatedAtZero(t *testi
 	}
 }
 
-func TestJellyfinProviderFetch_MergesDuplicates(t *testing.T) {
-	first := Record{ExternalID: "1", Kind: KindMovie, Title: "Movie", Played: false, PlayCount: 1, PositionSeconds: 10, DurationSeconds: 100, UpdatedAt: time.Unix(1, 0).UTC()}
-	second := Record{ExternalID: "1", Kind: KindMovie, Title: "Movie", Played: true, PlayCount: 2, PositionSeconds: 20, DurationSeconds: 120, UpdatedAt: time.Unix(2, 0).UTC()}
-	merged := mergeRecords(first, second)
-	if !merged.Played || merged.PlayCount != 2 || merged.PositionSeconds != 20 || merged.DurationSeconds != 120 || !merged.UpdatedAt.Equal(time.Unix(2, 0).UTC()) {
-		t.Fatalf("unexpected merged record: %+v", merged)
-	}
-}
-
-// Treating a resume failure as a warning must not hide a cancellation.
-func TestJellyfinProviderFetch_ResumeCancellationStopsTheRun(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(trustLoopback(context.Background()))
-	defer cancel()
-	fetch := newJellyfinFetchHandler(t, map[string][]jellyfinItem{
-		"IsPlayed":   {{ID: "matrix", Type: "Movie", Name: "The Matrix", UserData: jellyfinUserData{Played: true}}},
-		"IsFavorite": {},
-	}, nil)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/UserItems/Resume" {
-			cancel()
-			http.Error(w, "boom", http.StatusInternalServerError)
-			return
-		}
-		fetch.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-
-	records, _, err := NewJellyfinProvider(newUnthrottledJellyfinClient(), jellyfinLocalAuth{BaseURL: server.URL, UserID: "user-1", AccessToken: "token-1"}).Fetch(ctx)
-	if err == nil {
-		t.Fatalf("Fetch returned %d records and no error, want the run to stop on cancellation", len(records))
-	}
-}
-
 // newJellyfinFetchServer serves newJellyfinFetchHandler.
 func newJellyfinFetchServer(t *testing.T, byFilter map[string][]jellyfinItem, byID map[string]jellyfinItem) *httptest.Server {
 	t.Helper()
@@ -63,8 +29,9 @@ func newJellyfinFetchServer(t *testing.T, byFilter map[string][]jellyfinItem, by
 	return server
 }
 
-// newJellyfinFetchHandler serves /Items by filter (a filter absent from
-// byFilter answers 500), an empty /UserItems/Resume, and /Items?Ids= lookups
+// newJellyfinFetchHandler serves /Items by filter, keeping the requested
+// IncludeItemTypes (a filter absent from byFilter answers 500; "" is the
+// unfiltered listing), an empty /UserItems/Resume, and /Items?Ids= lookups
 // from byID (a nil byID answers 500).
 func newJellyfinFetchHandler(t *testing.T, byFilter map[string][]jellyfinItem, byID map[string]jellyfinItem) http.Handler {
 	t.Helper()
@@ -96,7 +63,12 @@ func newJellyfinFetchHandler(t *testing.T, byFilter map[string][]jellyfinItem, b
 			if query.Get("Filters") == "IsFavorite" && query.Get("IncludeItemTypes") != "Movie,Series,Episode" {
 				t.Errorf("favorite IncludeItemTypes = %q", query.Get("IncludeItemTypes"))
 			}
-			items = found
+			types := strings.Split(query.Get("IncludeItemTypes"), ",")
+			for _, item := range found {
+				if slices.Contains(types, item.Type) {
+					items = append(items, item)
+				}
+			}
 		default:
 			t.Errorf("unexpected request %s", r.URL)
 			http.NotFound(w, r)

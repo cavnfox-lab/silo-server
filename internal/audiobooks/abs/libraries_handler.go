@@ -64,7 +64,7 @@ func (h *Handler) handleLibraries(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, m)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"libraries": out})
+	writeJSONTagged(w, r, map[string]any{"libraries": out})
 }
 
 // handleLibraryDetail — GET /abs/api/libraries/{libraryId}
@@ -80,7 +80,7 @@ func (h *Handler) handleLibraryDetail(w http.ResponseWriter, r *http.Request) {
 	// wrapped shape unconditionally breaks clients that read library fields
 	// off the top level.
 	if !includeHas(r.URL.Query().Get("include"), "filterdata") {
-		writeJSON(w, http.StatusOK, library)
+		writeJSONTagged(w, r, library)
 		return
 	}
 	fd, err := h.libraryFilterData(r, lib, access)
@@ -175,7 +175,7 @@ func (h *Handler) handleLibraryItems(w http.ResponseWriter, r *http.Request) {
 	}
 	h.annotateListedItems(r.Context(), a, q.Get("include"), results)
 	envelope.Results, envelope.Total = results, total
-	writeJSON(w, http.StatusOK, envelope)
+	writeSortedJSON(w, r, query.Sort, envelope)
 }
 
 func (h *Handler) fetchLibraryItemsPage(ctx context.Context, lib AudiobookLibrary, limit, page int, collapse, inSeries bool, access catalog.AccessFilter, query ItemsQuery, baseURL string) ([]MinifiedLibraryItem, int, error) {
@@ -963,30 +963,6 @@ func buildLibraryItemDetail(item *models.MediaItem, files []*models.MediaFile, l
 		li.IsMissing = len(files) == 0
 	}
 	return li
-}
-
-// slugify produces a stable ID-from-name, identical to the plugin's translate.go
-// implementation so derived IDs round-trip consistently.
-func slugify(name string) string {
-	var b strings.Builder
-	prevDash := true
-	for _, r := range strings.ToLower(name) {
-		switch {
-		case isLetterOrDigit(r):
-			b.WriteRune(r)
-			prevDash = false
-		default:
-			if !prevDash && b.Len() > 0 {
-				b.WriteRune('-')
-				prevDash = true
-			}
-		}
-	}
-	return strings.TrimRight(b.String(), "-")
-}
-
-func isLetterOrDigit(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 }
 
 // includeHas tests whether an "include" comma-separated query value contains

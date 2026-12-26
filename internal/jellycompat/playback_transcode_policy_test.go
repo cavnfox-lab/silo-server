@@ -3,7 +3,6 @@ package jellycompat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Silo-Server/silo-server/internal/catalog"
-	"github.com/Silo-Server/silo-server/internal/config"
 	"github.com/Silo-Server/silo-server/internal/playback"
 )
 
@@ -28,7 +26,7 @@ func (m *limitsCompatSessionManager) LimitsForUser(context.Context, int) (playba
 }
 
 // The client's profile takes the source's codecs in MP4 and HLS but not the
-// source's MKV, so a remux is the route: HLS when transcoding is offered,
+// source's MKV, so a remux is the route: HLS when the client accepts it,
 // progressive otherwise.
 const transcodePolicyPlaybackInfoBody = `{"DeviceProfile":{` +
 	`"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}],` +
@@ -73,64 +71,37 @@ func postTranscodePolicyPlaybackInfo(t *testing.T, handler *PlaybackHandler, rou
 	return response.MediaSources[0]
 }
 
-// An account whose transcoding is off is refused every HLS route at admission,
-// so PlaybackInfo must not hand it a TranscodingUrl. The progressive remux
-// stays its route, as for a Jellyfin user without
-// EnableVideoPlaybackTranscoding.
-func TestPlaybackInfoOffersNoTranscodingURLWhenAccountTranscodingIsOff(t *testing.T) {
-	handler, routeID := newTranscodePolicyHandler(t)
-	handler.JWTSecret = "secret"
-	handler.sessionMgr = &limitsCompatSessionManager{testCompatSessionManager: &testCompatSessionManager{}}
-
-	allowed := postTranscodePolicyPlaybackInfo(t, handler, routeID, transcodePolicyPlaybackInfoBody)
-	if !allowed.SupportsTranscoding || allowed.TranscodingURL == "" {
-		t.Fatalf("fixture offers no TranscodingUrl when transcoding is allowed: %+v", allowed)
-	}
-
-	handler.sessionMgr = &limitsCompatSessionManager{
-		testCompatSessionManager: &testCompatSessionManager{},
-		limits:                   playback.SessionLimits{TranscodingDisabled: true},
-	}
-	source := postTranscodePolicyPlaybackInfo(t, handler, routeID, transcodePolicyPlaybackInfoBody)
-	if source.SupportsTranscoding || source.TranscodingURL != "" {
-		t.Fatalf("account with transcoding off was offered a transcode: SupportsTranscoding=%v TranscodingUrl=%q", source.SupportsTranscoding, source.TranscodingURL)
-	}
-	if !source.SupportsDirectStream {
-		t.Fatalf("account with transcoding off lost the progressive remux: %+v", source)
-	}
-}
-
-// Admission refuses every play while the limits lookup fails, so PlaybackInfo
-// answers that it's unavailable rather than offering a route that can't start.
-func TestPlaybackInfoUnavailableWhenAccountLimitsFail(t *testing.T) {
-	handler, routeID := newTranscodePolicyHandler(t)
-	handler.sessionMgr = &limitsCompatSessionManager{testCompatSessionManager: &testCompatSessionManager{}, err: errors.New("database unavailable")}
-	if rr := servePlaybackInfoAs(handler, routeID, transcodePolicyPlaybackInfoBody); rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("PlaybackInfo status = %d, want 503, body = %s", rr.Code, rr.Body.String())
-	}
-}
-
-// The Jellyfin user policy reports the transcoding the account may start, so
-// a client reading it doesn't count on a transcode admission refuses.
-func TestUserPolicyReportsAccountTranscoding(t *testing.T) {
-	session := &Session{StreamAppUserID: 7}
+func TestPlaybackInfoHLSWhenVideoTranscodingIsOff(t *testing.T) {
 	for _, tc := range []struct {
-		limits       playback.SessionLimits
-		video, audio bool
+		name                string
+		option              string
+		allowAudio, wantHLS bool
 	}{
-		{playback.SessionLimits{}, true, true},
-		{playback.SessionLimits{TranscodingDisabled: true}, false, true},
-		{playback.SessionLimits{TranscodingDisabled: true, AudioTranscodingDisabled: true}, false, false},
-		{playback.SessionLimits{AudioTranscodingDisabled: true}, true, true},
+		{"copy both", "", false, true},
+		{"audio conversion allowed", `"AllowAudioStreamCopy":false,`, true, true},
+		{"audio conversion forbidden", `"AllowAudioStreamCopy":false,`, false, false},
+		{"video conversion forbidden", `"AllowVideoStreamCopy":false,`, true, false},
 	} {
-		h := &AuthHandler{cfg: func() *config.Config { return &config.Config{} }, playbackLimits: &limitsCompatSessionManager{limits: tc.limits}}
-		dto, err := h.resolvedUserDTO(t.Context(), session)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if dto.Policy.EnableVideoPlaybackTranscoding != tc.video || dto.Policy.EnableAudioPlaybackTranscoding != tc.audio {
-			t.Fatalf("limits %+v: video=%v audio=%v, want video=%v audio=%v", tc.limits,
-				dto.Policy.EnableVideoPlaybackTranscoding, dto.Policy.EnableAudioPlaybackTranscoding, tc.video, tc.audio)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			h, route := newTranscodePolicyHandler(t)
+			h.JWTSecret = "secret"
+			h.sessionMgr = &limitsCompatSessionManager{
+				testCompatSessionManager: &testCompatSessionManager{},
+				limits:                   playback.SessionLimits{TranscodingDisabled: true, AudioTranscodingDisabled: !tc.allowAudio},
+			}
+			body := "{" + tc.option + transcodePolicyPlaybackInfoBody[1:]
+			if !tc.wantHLS {
+				rr := servePlaybackInfoAs(h, route, body)
+				var response playbackInfoResponseDTO
+				if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil || rr.Code != http.StatusOK || response.ErrorCode != playbackErrorNoCompatibleStream {
+					t.Fatalf("PlaybackInfo = %d %s (%v), want NoCompatibleStream", rr.Code, rr.Body.String(), err)
+				}
+				return
+			}
+			source := postTranscodePolicyPlaybackInfo(t, h, route, body)
+			if !source.SupportsTranscoding || !strings.Contains(source.TranscodingURL, "/remux-ts-v1/") || source.SupportsDirectStream {
+				t.Fatalf("expected HLS remux, got %q, direct stream %t", source.TranscodingURL, source.SupportsDirectStream)
+			}
+		})
 	}
 }

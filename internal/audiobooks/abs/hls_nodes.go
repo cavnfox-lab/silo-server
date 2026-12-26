@@ -489,8 +489,8 @@ func (s *hlsStreams) relaySegment(w http.ResponseWriter, r *http.Request, nodeUR
 	w.Header().Del("Pragma")
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
 		w.Header().Set("Content-Type", hlsSegmentMimeType)
-		w.Header().Set("Cache-Control", hlsCacheControl)
 	}
+	setABSMediaNoStore(w.Header(), hlsCacheControl)
 	sw := httpstream.NewRollingDeadlineWriter(w)
 	sw.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
@@ -504,9 +504,10 @@ func (s *hlsStreams) relaySegment(w http.ResponseWriter, r *http.Request, nodeUR
 		return nil
 	}
 	if generation != "" && r.Method == http.MethodGet && sw.CompletedFullResponse(transcodeproxy.FullRepresentationSize(resp)) {
-		if err := transcodeproxy.Acknowledge(ctx, transcodeproxy.NodeClient(), nodepool.NodeEndpoint(nodeURL, ""), path, s.nodes.Keys, generation); err != nil {
-			slog.WarnContext(ctx, "abs hls: acknowledge segment", logComponentKey, logComponent, "transport", transport, "err", err)
-		}
+		_ = http.NewResponseController(w).Flush()
+		transcodeproxy.AcknowledgeAsync(ctx, transcodeproxy.NodeClient(), nodepool.NodeEndpoint(nodeURL, ""), path, s.nodes.Keys, generation, func(err error) {
+			slog.WarnContext(context.WithoutCancel(ctx), "abs hls: acknowledge segment", logComponentKey, logComponent, "transport", transport, "err", err)
+		})
 	}
 	return nil
 }

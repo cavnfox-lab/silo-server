@@ -60,7 +60,7 @@ func (r *CatalogResolver) LibraryCollectionPage(ctx context.Context, c *models.L
 			// listing does. A sort someone chose reads the catalog dates.
 			def.LibraryIDs = membership.Query.LibraryIDs
 		}
-		predicate, args, err := collectionDefinitionPredicate(
+		predicate, args, err := listedDefinitionPredicate(ctx,
 			r.queryExecutorForScope(membership.Query.MediaScope, nil), membership.Query, stripCatalogUserScope(access))
 		if err != nil {
 			return nil, 0, err
@@ -82,7 +82,7 @@ func (r *CatalogResolver) LibraryCollectionPage(ctx context.Context, c *models.L
 		return nil, 0, err
 	}
 	var total int
-	if err := tx.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, countSQL, ruleQueryArgs(r.itemRepo.pool, countSQL, countArgs)...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("counting library collection members: %w", err)
 	}
 	offset = max(offset, 0)
@@ -99,7 +99,7 @@ func (r *CatalogResolver) LibraryCollectionPage(ctx context.Context, c *models.L
 		return nil, 0, err
 	}
 	sql, args := plan.idPageSQL()
-	rows, err := tx.Query(ctx, sql, args...)
+	rows, err := tx.Query(ctx, sql, ruleQueryArgs(r.itemRepo.pool, sql, args)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing library collection members: %w", err)
 	}
