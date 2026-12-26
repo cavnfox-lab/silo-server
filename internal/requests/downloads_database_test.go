@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A queued target is listed while it was sent (queued_at) inside the window,
@@ -182,4 +184,25 @@ func TestQualityChoiceStoredDatabase(t *testing.T) {
 	if !stored || !unset {
 		t.Fatalf("stored 2160p = %v, NULL when unchosen = %v; want both", stored, unset)
 	}
+}
+
+func addDownloadTestTarget(t *testing.T, repo *Repository, pool *pgxpool.Pool, requestID string, quality Quality, status Status, refreshedAgo string) Target {
+	t.Helper()
+	ctx := t.Context()
+	target, err := repo.CreateTarget(ctx, Target{RequestID: requestID, Quality: quality, Status: status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshedAgo == "" {
+		return target
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE media_request_targets
+		SET download_phase = 'downloading', download_bytes_total = 1, download_bytes_left = 1,
+		    download_count = 1, download_updated_at = now() - $2::interval,
+		    download_checked_at = now() - $2::interval
+		WHERE id = $1`, target.ID, refreshedAgo); err != nil {
+		t.Fatal(err)
+	}
+	return target
 }
