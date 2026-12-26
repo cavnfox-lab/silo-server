@@ -206,3 +206,11 @@ func addDownloadTestTarget(t *testing.T, repo *Repository, pool *pgxpool.Pool, r
 	}
 	return target
 }
+
+func requestIDs(reqs []*Request) []string {
+	ids := make([]string, 0, len(reqs))
+	for _, req := range reqs {
+		ids = append(ids, req.ID)
+	}
+	return ids
+}
