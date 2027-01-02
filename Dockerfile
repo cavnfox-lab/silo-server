@@ -301,7 +301,7 @@ RUN groupadd -r -g 999 postgres && \
 # directory lives under /config/postgres instead. The cluster uses
 # en_US.UTF-8, as that stack's does, so sorting matches.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends locales xz-utils postgresql-common && \
+    apt-get install -y --no-install-recommends locales tzdata-legacy xz-utils postgresql-common && \
     sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen && \
     locale-gen && \
     sed -ri 's/^#?(create_main_cluster)\s*=.*/\1 = false/' /etc/postgresql-common/createcluster.conf && \
